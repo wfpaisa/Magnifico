@@ -6,7 +6,7 @@ use super::{
 };
 use gio::prelude::*;
 use std::{
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     fs,
     os::unix::fs::MetadataExt,
     path::{Path, PathBuf},
@@ -178,7 +178,78 @@ fn target(path: &Path, bytes: u64) -> Option<TrashTarget> {
         },
     })
 }
-fn owner(desktop: &Path) -> Option<(String, String, u64)> {
+/// Owners and installed sizes of many launchers in two pacman calls. Asking
+/// per launcher took about 0.25 s each, or 15 s for 100 apps.
+fn pacman_owners(paths: &[PathBuf]) -> Option<HashMap<PathBuf, (String, u64)>> {
+    if !Path::new("/usr/bin/pacman").is_file() {
+        return None;
+    }
+    let mut owners = HashMap::new();
+    let paths: Vec<&str> = paths.iter().filter_map(|p| p.to_str()).collect();
+    if paths.is_empty() {
+        return Some(owners);
+    }
+    let run = |args: &[&str]| {
+        // Unowned paths make pacman fail while it still lists the others.
+        Command::new("/usr/bin/pacman")
+            .args(args)
+            .env("LC_ALL", "C")
+            .stdin(Stdio::null())
+            .stderr(Stdio::null())
+            .output()
+            .ok()
+            .map(|out| String::from_utf8_lossy(&out.stdout).into_owned())
+    };
+    let mut args = vec!["-Qo", "--"];
+    args.extend(&paths);
+    let mut packages: HashMap<String, Vec<PathBuf>> = HashMap::new();
+    for line in run(&args)?.lines() {
+        if let Some((path, rest)) = line.split_once(" is owned by ") {
+            if let Some(package) = rest.split_whitespace().next() {
+                packages
+                    .entry(package.to_owned())
+                    .or_default()
+                    .push(PathBuf::from(path));
+            }
+        }
+    }
+    if packages.is_empty() {
+        return Some(owners);
+    }
+    let mut args = vec!["-Qi", "--"];
+    args.extend(packages.keys().map(String::as_str));
+    let mut sizes = HashMap::new();
+    let mut name = None;
+    for line in run(&args).unwrap_or_default().lines() {
+        let Some((key, value)) = line.split_once(':') else {
+            continue;
+        };
+        match key.trim() {
+            "Name" => name = Some(value.trim().to_owned()),
+            "Installed Size" => {
+                if let Some(name) = name.take() {
+                    sizes.insert(name, parse_size(value.trim()));
+                }
+            }
+            _ => {}
+        }
+    }
+    for (package, paths) in packages {
+        let bytes = sizes.get(&package).copied().unwrap_or(0);
+        for path in paths {
+            owners.insert(path, (package.clone(), bytes));
+        }
+    }
+    Some(owners)
+}
+fn owner(
+    desktop: &Path,
+    pacman: Option<&HashMap<PathBuf, (String, u64)>>,
+) -> Option<(String, String, u64)> {
+    if let Some(owners) = pacman {
+        let (package, bytes) = owners.get(desktop)?.clone();
+        return Some(("pacman".into(), package, bytes));
+    }
     let path = desktop.to_str()?;
     if let Some(package) = output("pacman", &["-Qoq", "--", path]) {
         let bytes = output("pacman", &["-Qi", "--", &package])
@@ -287,7 +358,14 @@ pub fn scan(home: &Path, data: &[AppLeftover], cancel: &AtomicBool) -> Vec<Insta
     }
     let mut packages = HashSet::new();
     let mut images = HashSet::new();
-    for info in gio::AppInfo::all() {
+    let infos = gio::AppInfo::all();
+    let launchers: Vec<PathBuf> = infos
+        .iter()
+        .filter_map(|info| info.downcast_ref::<gio::DesktopAppInfo>()?.filename())
+        .filter(|path| !path.starts_with(home))
+        .collect();
+    let pacman = pacman_owners(&launchers);
+    for info in infos {
         if cancel.load(Ordering::Relaxed) {
             break;
         }
@@ -363,7 +441,7 @@ pub fn scan(home: &Path, data: &[AppLeftover], cancel: &AtomicBool) -> Vec<Insta
             if app.targets.is_empty() {
                 app.removal = Removal::Unavailable;
             }
-        } else if let Some((manager, package, bytes)) = owner(&path) {
+        } else if let Some((manager, package, bytes)) = owner(&path, pacman.as_ref()) {
             if !valid_package(&package) || !packages.insert((manager.clone(), package.clone())) {
                 continue;
             }

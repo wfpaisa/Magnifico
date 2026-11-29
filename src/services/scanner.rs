@@ -5,6 +5,7 @@ use crate::models::{
 use crate::services::SecurityAuditor;
 use rayon::prelude::*;
 use std::collections::HashSet;
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -917,6 +918,14 @@ impl Scanner {
             None
         };
 
+        // Below a root that is its own canonical path, entries are audited
+        // from the metadata the walk already has. Folders on another device
+        // keep the full audit for everything under them.
+        let root_dev = (audit.canonical_path == path)
+            .then(|| std::fs::symlink_metadata(path).ok().map(|m| m.dev()))
+            .flatten();
+        let mut foreign: Vec<PathBuf> = Vec::new();
+
         let walker = WalkDir::new(path).follow_links(false).into_iter();
 
         for entry in walker {
@@ -952,15 +961,6 @@ impl Scanner {
                 children.push(entry_path.to_path_buf());
             }
 
-            let entry_audit = self.security.audit_for_deletion(entry_path);
-            if !entry_audit.is_safe {
-                for v in entry_audit.violations {
-                    result.add_skipped(entry_path.to_path_buf(), v.to_string());
-                }
-                kept.push(entry_path.to_path_buf());
-                continue;
-            }
-
             let metadata = match entry.metadata() {
                 Ok(m) => m,
                 Err(e) => {
@@ -973,6 +973,22 @@ impl Scanner {
                     continue;
                 }
             };
+            let entry_audit = match root_dev {
+                Some(dev) if !foreign.iter().any(|f| entry_path.starts_with(f)) => {
+                    if metadata.is_dir() && metadata.dev() != dev {
+                        foreign.push(entry_path.to_path_buf());
+                    }
+                    self.security.audit_walked_entry(entry_path, &metadata, dev)
+                }
+                _ => self.security.audit_for_deletion(entry_path),
+            };
+            if !entry_audit.is_safe {
+                for v in entry_audit.violations {
+                    result.add_skipped(entry_path.to_path_buf(), v.to_string());
+                }
+                kept.push(entry_path.to_path_buf());
+                continue;
+            }
 
             if let Some(pattern) = file_pattern {
                 if metadata.is_file() {
@@ -995,7 +1011,7 @@ impl Scanner {
                 }
             }
 
-            let is_symlink = entry_path.is_symlink();
+            let is_symlink = file_type.is_symlink();
             let size = if metadata.is_file() {
                 metadata.len()
             } else {

@@ -258,15 +258,67 @@ impl SecurityAuditor {
     }
 
     pub fn audit(&self, path: &Path) -> AuditResult {
+        let is_allowed_root = match self.path_rules(path) {
+            Ok(allowed) => allowed,
+            Err(result) => return result,
+        };
+        let canonical = match self.canonicalize_safe(path) {
+            Ok(p) => p,
+            Err(e) => return AuditResult::unsafe_path(path.to_path_buf(), e),
+        };
+        let mount_point = self.is_mount_point(&canonical);
+        let mut result = self.resolved_rules(path, canonical, is_allowed_root, mount_point);
+        if result.is_safe && path.is_symlink() {
+            result
+                .warnings
+                .push(format!("Path is a symlink: {}", path.display()));
+        }
+        result
+    }
+
+    /// Audit an entry that a no-follow walk found below `root`, where
+    /// `root` passed [`audit`](Self::audit) and is its own canonical path.
+    /// The entry's path is then canonical as well, so the same rules run on
+    /// it with the metadata the walk already read, instead of resolving
+    /// every path component again. Symlinks and entries on another device
+    /// than the root get the full audit.
+    pub fn audit_walked_entry(
+        &self,
+        path: &Path,
+        meta: &fs::Metadata,
+        root_dev: u64,
+    ) -> AuditResult {
+        if meta.file_type().is_symlink() || meta.dev() != root_dev {
+            return self.audit_for_deletion(path);
+        }
+        let is_allowed_root = match self.path_rules(path) {
+            Ok(allowed) => allowed,
+            Err(result) => return result,
+        };
+        let mut result = self.resolved_rules(path, path.to_path_buf(), is_allowed_root, false);
+        if result.is_safe && meta.uid() != self.current_uid {
+            result.is_safe = false;
+            result
+                .violations
+                .push(SecurityError::NotOwned(path.to_path_buf()));
+        }
+        result
+    }
+
+    /// Rules on the path as written. Returns whether it is an allowed base.
+    fn path_rules(&self, path: &Path) -> Result<bool, AuditResult> {
         if path.as_os_str().is_empty() {
-            return AuditResult::unsafe_path(path.to_path_buf(), SecurityError::EmptyPath);
+            return Err(AuditResult::unsafe_path(
+                path.to_path_buf(),
+                SecurityError::EmptyPath,
+            ));
         }
 
         if !path.is_absolute() {
-            return AuditResult::unsafe_path(
+            return Err(AuditResult::unsafe_path(
                 path.to_path_buf(),
                 SecurityError::RelativePath(path.to_path_buf()),
-            );
+            ));
         }
 
         // Reject `..` components, not every name that happens to contain two
@@ -275,25 +327,25 @@ impl SecurityAuditor {
             .components()
             .any(|component| matches!(component, Component::ParentDir))
         {
-            return AuditResult::unsafe_path(
+            return Err(AuditResult::unsafe_path(
                 path.to_path_buf(),
                 SecurityError::PathTraversal(path.to_path_buf()),
-            );
+            ));
         }
 
         if self.hard_denylist.contains(path) {
-            return AuditResult::unsafe_path(
+            return Err(AuditResult::unsafe_path(
                 path.to_path_buf(),
                 SecurityError::HardDenylist(path.to_path_buf()),
-            );
+            ));
         }
 
         for prefix in &self.prefix_denylist {
             if path.starts_with(prefix) && path != prefix && !self.is_in_allowed_base(path) {
-                return AuditResult::unsafe_path(
+                return Err(AuditResult::unsafe_path(
                     path.to_path_buf(),
                     SecurityError::ProtectedPath(path.to_path_buf()),
-                );
+                ));
             }
         }
 
@@ -303,21 +355,26 @@ impl SecurityAuditor {
         let is_allowed_root = self.allowed_user_bases.iter().any(|base| base == path);
         let depth = path.components().count();
         if depth < self.min_path_depth && !is_allowed_root {
-            return AuditResult::unsafe_path(
+            return Err(AuditResult::unsafe_path(
                 path.to_path_buf(),
                 SecurityError::PathTooShallow {
                     path: path.to_path_buf(),
                     depth,
                     min: self.min_path_depth,
                 },
-            );
+            ));
         }
+        Ok(is_allowed_root)
+    }
 
-        let canonical = match self.canonicalize_safe(path) {
-            Ok(p) => p,
-            Err(e) => return AuditResult::unsafe_path(path.to_path_buf(), e),
-        };
-
+    /// Rules on the resolved path.
+    fn resolved_rules(
+        &self,
+        path: &Path,
+        canonical: PathBuf,
+        is_allowed_root: bool,
+        mount_point: bool,
+    ) -> AuditResult {
         if self.hard_denylist.contains(&canonical) {
             return AuditResult::unsafe_path(
                 path.to_path_buf(),
@@ -339,22 +396,14 @@ impl SecurityAuditor {
             );
         }
 
-        if self.is_mount_point(&canonical) && !is_allowed_root {
+        if mount_point && !is_allowed_root {
             return AuditResult::unsafe_path(
                 path.to_path_buf(),
                 SecurityError::MountPoint(canonical),
             );
         }
 
-        let mut result = AuditResult::safe(canonical);
-
-        if path.is_symlink() {
-            result
-                .warnings
-                .push(format!("Path is a symlink: {}", path.display()));
-        }
-
-        result
+        AuditResult::safe(canonical)
     }
 
     /// Audit a path for deletion (includes ownership check)
@@ -487,12 +536,10 @@ impl SecurityAuditor {
 
     /// Check if path is a protected home directory path
     fn is_protected_home_path(&self, path: &Path) -> bool {
-        for protected in &self.protected_home_paths {
-            if path == protected || path.starts_with(protected) {
-                return true;
-            }
-        }
-        false
+        // Look up each ancestor instead of testing every protected path:
+        // this runs for every file a scan walks.
+        path.ancestors()
+            .any(|ancestor| self.protected_home_paths.contains(ancestor))
     }
 
     /// Check if path is a protected cache directory path
@@ -511,15 +558,9 @@ impl SecurityAuditor {
     }
 
     fn is_protected_cache_path(&self, path: &Path) -> bool {
-        if self.is_steam_game_data(path) {
-            return false;
-        }
-        for protected in &self.protected_cache_paths {
-            if path == protected || path.starts_with(protected) {
-                return true;
-            }
-        }
-        false
+        path.ancestors()
+            .any(|ancestor| self.protected_cache_paths.contains(ancestor))
+            && !self.is_steam_game_data(path)
     }
 
     /// Installed Steam games, their manifests and the shader cache: the
@@ -578,6 +619,47 @@ impl Default for SecurityAuditor {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn walked_entries_follow_the_same_rules_as_a_full_audit() {
+        let auditor = SecurityAuditor::new();
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("cache.bin");
+        fs::write(&file, b"x").unwrap();
+        let meta = fs::symlink_metadata(&file).unwrap();
+        let full = auditor.audit_for_deletion(&file);
+        let fast = auditor.audit_walked_entry(&file, &meta, meta.dev());
+        assert_eq!(full.is_safe, fast.is_safe);
+        assert_eq!(full.canonical_path, fast.canonical_path);
+        // Path rules apply to the walked path itself.
+        let home = dirs::home_dir().unwrap();
+        for protected in [
+            home.join(".ssh/id_ed25519"),
+            home.join(".var/app/org.example.App/data/save.db"),
+            PathBuf::from("/usr/lib/libc.so"),
+        ] {
+            assert!(
+                !auditor
+                    .audit_walked_entry(&protected, &meta, meta.dev())
+                    .is_safe
+            );
+        }
+        // Another device or a symlink falls back to the full audit.
+        let link = dir.path().join("link");
+        std::os::unix::fs::symlink("/etc/passwd", &link).unwrap();
+        let link_meta = fs::symlink_metadata(&link).unwrap();
+        assert_eq!(
+            auditor
+                .audit_walked_entry(&link, &link_meta, link_meta.dev())
+                .is_safe,
+            auditor.audit_for_deletion(&link).is_safe
+        );
+        assert_eq!(
+            auditor
+                .audit_walked_entry(&file, &meta, meta.dev() + 1)
+                .is_safe,
+            full.is_safe
+        );
+    }
 
     #[test]
     fn tmp_can_be_scanned_but_never_deleted() {

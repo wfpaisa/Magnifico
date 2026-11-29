@@ -639,6 +639,52 @@ fn bounded_thumbnail(pixbuf: &gtk4::gdk_pixbuf::Pixbuf) -> Option<Thumbnail> {
 }
 
 #[cfg(test)]
+mod bench {
+    use super::*;
+    /// Times every part of "Scan Everything" on this computer's real home.
+    #[test]
+    #[ignore = "Reads the real home folder; run with --ignored --nocapture"]
+    fn time_each_scan() {
+        let cancel = AtomicBool::new(false);
+        let media = std::sync::Mutex::new(MediaCache::default());
+        let home = dirs::home_dir().unwrap();
+        let t = std::time::Instant::now();
+        let n =
+            services::find_large_files(&home, DEFAULT_MINIMUM, &AtomicUsize::new(0), &cancel).len();
+        eprintln!("large files walk: {:?} ({n})", t.elapsed());
+        let t = std::time::Instant::now();
+        let n = services::find_duplicates(
+            &home,
+            DEFAULT_MINIMUM,
+            &services::DuplicateProgress::default(),
+            &cancel,
+        )
+        .len();
+        eprintln!("duplicates: {:?} ({n} groups)", t.elapsed());
+        for kind in [Kind::LargeFiles, Kind::Apps, Kind::Models, Kind::Games] {
+            let t = std::time::Instant::now();
+            let _ = scan(kind, DEFAULT_MINIMUM, &cancel, &media);
+            eprintln!("review {kind:?}: {:?}", t.elapsed());
+        }
+        let storage = Arc::new(crate::storage::Storage::new());
+        for kind in [
+            crate::services::clean_sources::CleanPageKind::AppCaches,
+            crate::services::clean_sources::CleanPageKind::DevTools,
+            crate::services::clean_sources::CleanPageKind::System,
+        ] {
+            let t = std::time::Instant::now();
+            let n = crate::services::clean_sources::scan(
+                kind,
+                &storage,
+                Arc::new(AtomicBool::new(false)),
+            )
+            .len();
+            eprintln!("clean {kind:?}: {:?} ({n} rows)", t.elapsed());
+        }
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
 

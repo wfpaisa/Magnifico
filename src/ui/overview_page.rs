@@ -1677,8 +1677,6 @@ fn measure(
     system_roots: &[PathBuf],
     cancel: &AtomicBool,
 ) -> Readings {
-    use std::os::unix::fs::MetadataExt;
-    let mut data = Readings::default();
     let trash = data_dir.join("Trash");
     let app_roots = vec![
         home.join(".var/app"),
@@ -1686,70 +1684,171 @@ fn measure(
         system_flatpak.join("app"),
         home.join("Applications"),
     ];
-    data.app_count = installed_app_count(home, data_dir, system_flatpak);
-    let mut seen = std::collections::HashSet::new();
-    // Visit explicit categories first so large files cannot claim package
-    // caches, runtime deployments or app payloads under a different mount.
     let mut roots = vec![trash.clone()];
     roots.extend(system_roots.iter().cloned());
     roots.extend(cache_roots.iter().cloned());
     roots.extend(dev_roots.iter().cloned());
     roots.extend(app_roots.iter().cloned());
     roots.push(home.to_path_buf());
-    for root in roots {
-        for entry in walkdir::WalkDir::new(root)
-            .follow_links(false)
-            .into_iter()
-            .filter_map(Result::ok)
-        {
-            if cancel.load(Ordering::Relaxed) {
-                return data;
+    // Each file lands in a category by its path alone, so a root inside
+    // another root adds nothing: walking it again only costs time. A root
+    // reached through a symlink keeps its own walk, done first, and claims
+    // its files before the other walks see them again by another path.
+    let (linked, real): (Vec<_>, Vec<_>) = roots
+        .into_iter()
+        .filter_map(|root| root.canonicalize().ok().map(|c| (c == root, root)))
+        .partition(|(is_real, _)| !is_real);
+    let mut real: Vec<PathBuf> = real.into_iter().map(|(_, root)| root).collect();
+    real.sort();
+    real.dedup();
+    let real: Vec<PathBuf> = real
+        .iter()
+        .filter(|root| !real.iter().any(|o| o != *root && root.starts_with(o)))
+        .cloned()
+        .collect();
+    let walk = Walk {
+        home,
+        trash: &trash,
+        app_roots: &app_roots,
+        cache_roots,
+        dev_roots,
+        orphan_paths,
+        system_roots,
+        cancel,
+        seen_before: std::collections::HashSet::new(),
+        claimed: std::sync::Mutex::new(std::collections::HashSet::new()),
+        claim_all: true,
+        total: std::sync::Mutex::new(Readings::default()),
+    };
+    walk.run(linked.into_iter().map(|(_, root)| root).collect());
+    let walk = Walk {
+        seen_before: walk.claimed.into_inner().unwrap(),
+        claimed: std::sync::Mutex::new(std::collections::HashSet::new()),
+        claim_all: false,
+        ..walk
+    };
+    walk.run(real);
+    let mut data = walk.total.into_inner().unwrap();
+    data.app_count = installed_app_count(home, data_dir, system_flatpak);
+    data
+}
+
+/// Walks folders in parallel and adds each regular file to its category.
+struct Walk<'a> {
+    home: &'a Path,
+    trash: &'a Path,
+    app_roots: &'a [PathBuf],
+    cache_roots: &'a [PathBuf],
+    dev_roots: &'a [PathBuf],
+    orphan_paths: &'a [PathBuf],
+    system_roots: &'a [PathBuf],
+    cancel: &'a AtomicBool,
+    /// Files the symlinked roots counted, by device and inode.
+    seen_before: std::collections::HashSet<(u64, u64)>,
+    /// Files counted in this walk: hard links, or every file with `claim_all`.
+    claimed: std::sync::Mutex<std::collections::HashSet<(u64, u64)>>,
+    claim_all: bool,
+    total: std::sync::Mutex<Readings>,
+}
+
+impl Walk<'_> {
+    fn run(&self, roots: Vec<PathBuf>) {
+        rayon::scope(|scope| {
+            for root in roots {
+                // Like walkdir, follow a root that is itself a symlink.
+                let Ok(meta) = std::fs::metadata(&root) else {
+                    continue;
+                };
+                if meta.is_dir() {
+                    scope.spawn(move |scope| self.visit(scope, root));
+                } else if meta.is_file() {
+                    let mut part = Readings::default();
+                    self.add(&root, &meta, &mut part);
+                    self.merge(&part);
+                }
             }
-            if !entry.file_type().is_file() {
+        });
+    }
+
+    fn visit<'s>(&'s self, scope: &rayon::Scope<'s>, dir: PathBuf) {
+        if self.cancel.load(Ordering::Relaxed) {
+            return;
+        }
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            return;
+        };
+        let mut part = Readings::default();
+        for entry in entries.flatten() {
+            let Ok(file_type) = entry.file_type() else {
                 continue;
-            }
-            let Ok(meta) = entry.metadata() else { continue };
-            if !seen.insert((meta.dev(), meta.ino())) {
-                continue;
-            }
-            let path = entry.path();
-            let bytes = meta.len();
-            if path.starts_with(&trash) {
-                data.trash += bytes;
-                continue;
-            }
-            let index = if under(path, system_roots) {
-                Some(2)
-            } else if under(path, dev_roots) {
-                Some(1)
-            } else if under(path, cache_roots) || flatpak_cache(path, home) {
-                Some(0)
-            } else if under(path, orphan_paths) {
-                Some(5)
-            } else if under(path, &app_roots) {
-                Some(4)
-            } else if bytes > 5_000_000 {
-                data.large_count += 1;
-                Some(3)
-            } else {
-                None
             };
-            if let Some(index) = index {
-                data.sizes[index] += bytes;
-                if index < 3 {
-                    // Journal retention is decided in System; reporting the
-                    // whole active journal as safe would overstate cleanup.
-                    let journal = system_roots
-                        .iter()
-                        .any(|r| r.ends_with("var/log/journal") && path.starts_with(r));
-                    if index != 2 || !journal {
-                        data.safe[index] += bytes;
-                    }
+            if file_type.is_dir() {
+                scope.spawn(move |scope| self.visit(scope, entry.path()));
+            } else if file_type.is_file() {
+                if let Ok(meta) = entry.metadata() {
+                    self.add(&entry.path(), &meta, &mut part);
+                }
+            }
+        }
+        self.merge(&part);
+    }
+
+    fn merge(&self, part: &Readings) {
+        let mut total = self.total.lock().unwrap();
+        for (sum, value) in total.sizes.iter_mut().zip(part.sizes) {
+            *sum += value;
+        }
+        for (sum, value) in total.safe.iter_mut().zip(part.safe) {
+            *sum += value;
+        }
+        total.trash += part.trash;
+        total.large_count += part.large_count;
+    }
+
+    fn add(&self, path: &Path, meta: &std::fs::Metadata, data: &mut Readings) {
+        use std::os::unix::fs::MetadataExt;
+        let id = (meta.dev(), meta.ino());
+        if self.seen_before.contains(&id)
+            || ((self.claim_all || meta.nlink() > 1) && !self.claimed.lock().unwrap().insert(id))
+        {
+            return;
+        }
+        let bytes = meta.len();
+        if path.starts_with(self.trash) {
+            data.trash += bytes;
+            return;
+        }
+        let index = if under(path, self.system_roots) {
+            Some(2)
+        } else if under(path, self.dev_roots) {
+            Some(1)
+        } else if under(path, self.cache_roots) || flatpak_cache(path, self.home) {
+            Some(0)
+        } else if under(path, self.orphan_paths) {
+            Some(5)
+        } else if under(path, self.app_roots) {
+            Some(4)
+        } else if bytes > 5_000_000 {
+            data.large_count += 1;
+            Some(3)
+        } else {
+            None
+        };
+        if let Some(index) = index {
+            data.sizes[index] += bytes;
+            if index < 3 {
+                // Journal retention is decided in System; reporting the
+                // whole active journal as safe would overstate cleanup.
+                let journal = self
+                    .system_roots
+                    .iter()
+                    .any(|r| r.ends_with("var/log/journal") && path.starts_with(r));
+                if index != 2 || !journal {
+                    data.safe[index] += bytes;
                 }
             }
         }
     }
-    data
 }
 
 fn flatpak_lines(scope: &str, args: &[&str]) -> Vec<String> {

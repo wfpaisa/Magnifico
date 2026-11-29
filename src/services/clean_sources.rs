@@ -259,13 +259,20 @@ pub fn scan(kind: CleanPageKind, storage: &Storage, cancel: Arc<AtomicBool>) -> 
         // A folder still taken completely goes to the trash as one unit.
         // One that lost a file to the filters above, or to an earlier row,
         // goes file by file so nothing outside this row is removed.
+        // Look up ancestors in sets: comparing every pair took tens of
+        // seconds on caches with hundreds of thousands of files.
+        let partial: HashSet<&Path> = left_out
+            .iter()
+            .flat_map(|path| path.ancestors().skip(1))
+            .collect();
         result
             .whole_dirs
-            .retain(|dir| !left_out.iter().any(|path| path.starts_with(dir)));
+            .retain(|dir| !partial.contains(dir.as_path()));
         let whole = std::mem::take(&mut result.whole_dirs);
+        let whole_set: HashSet<&Path> = whole.iter().map(PathBuf::as_path).collect();
         result
             .directories
-            .retain(|d| whole.iter().any(|dir| d.path.starts_with(dir)));
+            .retain(|d| d.path.ancestors().any(|a| whole_set.contains(a)));
         result.dir_count = result.directories.len();
         result.whole_dirs = whole;
         if result.total_size > 0 {
@@ -274,9 +281,19 @@ pub fn scan(kind: CleanPageKind, storage: &Storage, cancel: Arc<AtomicBool>) -> 
     };
     match kind {
         CleanPageKind::DevTools => {
+            let mut scanned = HashSet::new();
             for (key, title, paths) in definitions {
                 if cancel.load(Ordering::Relaxed) {
                     break;
+                }
+                // Two rules may name the same folder (Bun Cache and Bun
+                // Package Cache); scan it once.
+                let paths: Vec<_> = paths
+                    .into_iter()
+                    .filter(|p| scanned.insert(p.clone()))
+                    .collect();
+                if paths.is_empty() {
+                    continue;
                 }
                 add(&key, Some(title), scanner.scan_paths(&paths));
             }
