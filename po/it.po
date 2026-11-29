@@ -3344,3 +3344,11 @@ msgstr "Cautela"
 
 msgid "Details"
 msgstr "Dettagli"
+
+#: src/models/explanations.rs
+msgid "Data from Removed Flatpak Apps"
+msgstr "Dati di app Flatpak rimosse"
+
+#: src/models/explanations.rs
+msgid "Settings and files that uninstalled Flatpak apps left in your home folder. Flatpak deletes them permanently; if you install one of these apps again, it starts from scratch."
+msgstr "Impostazioni e file lasciati nella cartella home dalle app Flatpak disinstallate. Flatpak li elimina definitivamente; se reinstalli una di queste app, ripartirà da zero."

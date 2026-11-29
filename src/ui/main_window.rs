@@ -202,6 +202,9 @@ impl MainWindow {
 
         let summary = crate::services::scan_cache::snapshot();
         self.imp().summary.replace(summary.clone());
+        // Changing the language rebuilds the pages but keeps the scan stores,
+        // so only the first build measures the disk.
+        let first_build = self.imp().clean_store.borrow().is_none();
 
         // Main horizontal layout: a dark navigation rail and a lighter,
         // uninterrupted content surface.
@@ -366,6 +369,7 @@ impl MainWindow {
                 }
             },
             flights.clone(),
+            first_build,
         );
         // Cleaned cells fly to the sidebar's Trash button.
         if let Some(trash) = self

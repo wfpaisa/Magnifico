@@ -20,7 +20,8 @@ use std::{
     },
 };
 
-/// Rows 6 (AI models) and 7 (games) only show when something was found.
+/// Rows 6 (AI models), 7 (games) and 8 (everything else) only show when
+/// something was found.
 const TITLES: [&str; 10] = [
     "App Caches",
     "Dev Tools",
@@ -282,6 +283,7 @@ impl OverviewPage {
         summary: Option<crate::services::scan_cache::ScanSummary>,
         on_sizes: impl Fn([u64; 6], u64) + 'static,
         flights: FlightLayer,
+        scan_now: bool,
     ) -> Self {
         let widget = gtk4::ScrolledWindow::new();
         widget.set_policy(gtk4::PolicyType::Never, gtk4::PolicyType::Automatic);
@@ -388,7 +390,7 @@ impl OverviewPage {
             let sim = page.clone();
             sim_clean.connect_clicked(move |_| sim.simulate_clean());
             page.simulate_load();
-        } else {
+        } else if scan_now {
             page.store.request_all_staggered(true);
             page.review.request_all_staggered(true);
             page.refresh();
@@ -1083,8 +1085,9 @@ impl OverviewPage {
         // Rows: heaviest first; categories still being measured wait at the end.
         let pending = is_waiting;
         let mut order: Vec<usize> = (0..9)
-            // AI models and games appear only when the scan found some.
-            .filter(|&i| !((6..8).contains(&i) && data.sizes[i] == 0 && !pending(i)))
+            // AI models, games and everything else appear only when the scan
+            // found some.
+            .filter(|&i| !((6..9).contains(&i) && data.sizes[i] == 0 && !pending(i)))
             .collect();
         order.sort_by_key(|&i| (pending(i), std::cmp::Reverse(data.sizes[i])));
         let largest = order
@@ -1282,7 +1285,7 @@ fn small_tile(color: &str, icon: &str) -> gtk4::Box {
     tile.set_halign(gtk4::Align::Start);
     tile.set_valign(gtk4::Align::Center);
     let image = gtk4::Image::from_icon_name(icon);
-    image.set_pixel_size(14);
+    image.set_pixel_size(18);
     image.set_hexpand(true);
     image.set_halign(gtk4::Align::Center);
     image.set_valign(gtk4::Align::Center);

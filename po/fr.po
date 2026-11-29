@@ -3354,3 +3354,11 @@ msgstr "Prudence"
 
 msgid "Details"
 msgstr "Détails"
+
+#: src/models/explanations.rs
+msgid "Data from Removed Flatpak Apps"
+msgstr "Données d’applications Flatpak supprimées"
+
+#: src/models/explanations.rs
+msgid "Settings and files that uninstalled Flatpak apps left in your home folder. Flatpak deletes them permanently; if you install one of these apps again, it starts from scratch."
+msgstr "Réglages et fichiers laissés dans votre dossier personnel par des applications Flatpak désinstallées. Flatpak les supprime définitivement ; si vous réinstallez l’une de ces applications, elle repart de zéro."

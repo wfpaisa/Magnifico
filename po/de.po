@@ -3348,3 +3348,11 @@ msgstr "Vorsicht"
 
 msgid "Details"
 msgstr "Details"
+
+#: src/models/explanations.rs
+msgid "Data from Removed Flatpak Apps"
+msgstr "Daten entfernter Flatpak-Apps"
+
+#: src/models/explanations.rs
+msgid "Settings and files that uninstalled Flatpak apps left in your home folder. Flatpak deletes them permanently; if you install one of these apps again, it starts from scratch."
+msgstr "Einstellungen und Dateien, die deinstallierte Flatpak-Apps in deinem Persönlichen Ordner hinterlassen haben. Flatpak löscht sie dauerhaft; installierst du eine dieser Apps erneut, beginnt sie von vorn."

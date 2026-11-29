@@ -818,6 +818,9 @@ fn scan_system(days: u32, cancel: &AtomicBool) -> Vec<CleanItem> {
             ));
         }
     }
+    if let Some(item) = flatpak_data_item(cancel) {
+        rows.push(item);
+    }
     if !cancel.load(Ordering::Relaxed) {
         if let Ok(plan) = super::build_plan(2) {
             if let Some(args) = super::removal_command(&plan) {
@@ -845,6 +848,52 @@ fn scan_system(days: u32, cancel: &AtomicBool) -> Vec<CleanItem> {
         }
     }
     rows
+}
+/// Folders in `~/.var/app` whose app is in no Flatpak installation. This is
+/// the same "unowned" data that `flatpak uninstall --delete-data` removes.
+fn unowned_flatpak_data(var_app: &Path, installed: &HashSet<String>) -> Vec<PathBuf> {
+    let mut paths: Vec<_> = children(var_app)
+        .into_iter()
+        .filter(|path| {
+            path.file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(|name| !installed.contains(name))
+                && std::fs::symlink_metadata(path).is_ok_and(|m| m.is_dir())
+        })
+        .collect();
+    paths.sort();
+    paths
+}
+fn flatpak_data_item(cancel: &AtomicBool) -> Option<CleanItem> {
+    if cancel.load(Ordering::Relaxed) {
+        return None;
+    }
+    let home = dirs::home_dir()?;
+    // Without a reliable app list, nothing can be called unowned.
+    let installed: HashSet<String> =
+        output("flatpak", &["list", "--app", "--columns=application"])?
+            .lines()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned)
+            .collect();
+    let paths = unowned_flatpak_data(&home.join(".var/app"), &installed);
+    if paths.is_empty() {
+        return None;
+    }
+    Some(command_item(
+        "flatpak-data",
+        explanation("flatpak-data").title.into(),
+        measured(&paths, cancel, |_, _| true),
+        "flatpak",
+        vec![
+            "uninstall".into(),
+            "--delete-data".into(),
+            "--noninteractive".into(),
+            "-y".into(),
+        ],
+        false,
+    ))
 }
 fn docker_item(cancel: &AtomicBool) -> Option<CleanItem> {
     if cancel.load(Ordering::Relaxed) {
@@ -974,6 +1023,24 @@ pub fn run_command(cleanup: &CommandCleanup) -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn flatpak_data_lists_only_folders_of_apps_not_installed() {
+        let tmp = tempfile::tempdir().unwrap();
+        for name in ["org.example.Kept", "org.example.Gone"] {
+            std::fs::create_dir(tmp.path().join(name)).unwrap();
+        }
+        std::fs::write(tmp.path().join("org.example.File"), b"x").unwrap();
+        std::os::unix::fs::symlink(
+            tmp.path().join("org.example.Kept"),
+            tmp.path().join("org.example.Link"),
+        )
+        .unwrap();
+        let installed = HashSet::from(["org.example.Kept".to_string()]);
+        assert_eq!(
+            unowned_flatpak_data(tmp.path(), &installed),
+            vec![tmp.path().join("org.example.Gone")]
+        );
+    }
     #[test]
     fn old_versions_keep_current_newest_running_and_unknown_entries() {
         let tmp = tempfile::tempdir().unwrap();

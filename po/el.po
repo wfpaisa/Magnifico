@@ -3349,3 +3349,11 @@ msgstr "Προσοχή"
 
 msgid "Details"
 msgstr "Λεπτομέρειες"
+
+#: src/models/explanations.rs
+msgid "Data from Removed Flatpak Apps"
+msgstr "Δεδομένα καταργημένων εφαρμογών Flatpak"
+
+#: src/models/explanations.rs
+msgid "Settings and files that uninstalled Flatpak apps left in your home folder. Flatpak deletes them permanently; if you install one of these apps again, it starts from scratch."
+msgstr "Ρυθμίσεις και αρχεία που άφησαν στον προσωπικό σας φάκελο εφαρμογές Flatpak που απεγκαταστάθηκαν. Το Flatpak τα διαγράφει οριστικά· αν εγκαταστήσετε ξανά μία από αυτές τις εφαρμογές, θα ξεκινήσει από την αρχή."
