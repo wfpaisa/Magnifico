@@ -22,7 +22,7 @@ mod storage_analyzer;
 pub mod system_preview;
 pub mod trash_store;
 
-pub use cleaner::{CleanOptions, CleanProgress, Cleaner, TRASH_MAX_FILES};
+pub use cleaner::{trash_entries, CleanOptions, CleanProgress, Cleaner, TRASH_MAX_FILES};
 pub use file_finder::{find_duplicates, find_large_files, DuplicateProgress, FileKind, FoundFile};
 pub use icon_resolver::{DesktopEnvironment, DisplayServer, IconDiagnostics, IconResolver};
 pub use kernel_cleanup::{build_plan, removal_command};

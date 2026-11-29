@@ -62,22 +62,16 @@ pub fn confirm(
     let (tx, rx) = async_channel::bounded(1);
     std::thread::spawn(move || {
         let settings = storage.get_settings();
+        // Count the files exactly as the cleaner will: once, from the
+        // merged selection.
+        let mut merged = ScanResult::new();
+        for (_, item) in &items {
+            merged.merge(item.scan.clone());
+        }
+        let over_limit = crate::services::trash_entries(&merged) > crate::services::TRASH_MAX_FILES;
         let trash = settings.removal_method == crate::models::RemovalMethod::Trash
             && items.iter().all(|(_, i)| i.command.is_none())
-            && items
-                .iter()
-                .map(|(_, i)| {
-                    // A whole folder is one entry in the trash.
-                    let scan = &i.scan;
-                    scan.whole_dirs.len()
-                        + scan
-                            .files
-                            .iter()
-                            .filter(|f| !scan.whole_dirs.iter().any(|dir| f.path.starts_with(dir)))
-                            .count()
-                })
-                .sum::<usize>()
-                <= crate::services::TRASH_MAX_FILES;
+            && !over_limit;
         let cards = items
             .iter()
             .map(|(_, item)| removal_dialog::RemovalItem {
@@ -123,7 +117,15 @@ pub fn confirm(
         let options = CleanOptions {
             max_files_per_operation: settings.max_files_per_operation,
             max_size_per_operation: settings.max_size_per_operation,
-            removal_method: settings.removal_method,
+            // The dialog said "permanently": keep it so even if the user
+            // unticks items until the rest would fit in the trash.
+            removal_method: if over_limit
+                && settings.removal_method == crate::models::RemovalMethod::Trash
+            {
+                crate::models::RemovalMethod::Permanent
+            } else {
+                settings.removal_method
+            },
             secure_browser_data: settings.secure_browser_data,
         };
         let _ = tx.send_blocking((items, cards, trash, notice, options));

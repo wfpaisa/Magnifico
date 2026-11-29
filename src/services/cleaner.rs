@@ -21,6 +21,18 @@ const ALREADY_REMOVED_REASON: &str = "Already removed before cleanup reached it"
 /// stalls the desktop's trash service (and every app that talks to it).
 pub const TRASH_MAX_FILES: usize = 5_000;
 
+/// Files that go to the trash one by one: those outside every folder taken
+/// whole, which goes as a single entry. Above `TRASH_MAX_FILES` a cleanup
+/// that asked for the trash deletes permanently; dialogs use this same count
+/// so what they promise is what happens.
+pub fn trash_entries(scan: &ScanResult) -> usize {
+    let whole: HashSet<&Path> = scan.whole_dirs.iter().map(PathBuf::as_path).collect();
+    scan.files
+        .iter()
+        .filter(|file| !file.path.ancestors().skip(1).any(|dir| whole.contains(dir)))
+        .count()
+}
+
 /// The same identity GIO reports as `id::file` for a local file.
 pub fn file_id(metadata: &fs::Metadata) -> String {
     format!("l{}:{}", metadata.dev(), metadata.ino())
@@ -275,20 +287,19 @@ impl Cleaner {
             too_many_for_trash: false,
         };
 
-        let handled = self.clean_whole_dirs(scan_result, &context, &browser_table, &mut result);
-        let remaining = scan_result
-            .files
-            .iter()
-            .filter(|file| !handled.contains(&file.path))
-            .count();
+        // Decide from the scan alone, the same count the confirmation dialog
+        // shows, so a folder that cannot go as a whole never turns a cleanup
+        // the user was told goes to the trash into a permanent one.
+        let entries = trash_entries(scan_result);
         context.too_many_for_trash =
-            self.options.removal_method == RemovalMethod::Trash && remaining > TRASH_MAX_FILES;
+            self.options.removal_method == RemovalMethod::Trash && entries > TRASH_MAX_FILES;
         if context.too_many_for_trash {
             warn!(
                 "{} files are too many for the trash (limit {}); deleting them permanently",
-                remaining, TRASH_MAX_FILES
+                entries, TRASH_MAX_FILES
             );
         }
+        let handled = self.clean_whole_dirs(scan_result, &context, &browser_table, &mut result);
 
         for file in &scan_result.files {
             if handled.contains(&file.path) {
@@ -723,6 +734,33 @@ impl Default for Cleaner {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn trash_count_skips_files_inside_whole_folders() {
+        let mut scan = ScanResult::new();
+        for i in 0..TRASH_MAX_FILES + 10 {
+            scan.add_file(FileEntry::new(
+                PathBuf::from(format!("/home/u/p/target/debug/f{i}")),
+                1,
+                false,
+                false,
+            ));
+        }
+        scan.add_file(FileEntry::new(
+            PathBuf::from("/home/u/p/target/loose"),
+            1,
+            false,
+            false,
+        ));
+        assert_eq!(trash_entries(&scan), TRASH_MAX_FILES + 11);
+        // The folder goes to the trash as one entry; only the loose file counts.
+        scan.whole_dirs
+            .push(PathBuf::from("/home/u/p/target/debug"));
+        assert_eq!(trash_entries(&scan), 1);
+        // A folder only shares a name prefix: its files still count.
+        scan.whole_dirs = vec![PathBuf::from("/home/u/p/target/deb")];
+        assert_eq!(trash_entries(&scan), TRASH_MAX_FILES + 11);
+    }
     use std::fs::{self, File};
     use std::io::Write;
     use tempfile::TempDir;

@@ -863,7 +863,7 @@ impl DashboardPage {
             cards,
             settings.removal_method == crate::models::RemovalMethod::Trash
                 && bulk.is_empty()
-                && private.file_count <= crate::services::TRASH_MAX_FILES,
+                && crate::services::trash_entries(private) <= crate::services::TRASH_MAX_FILES,
             &notice,
             move |confirmed| {
                 if confirmed {
