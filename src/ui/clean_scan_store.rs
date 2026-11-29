@@ -22,6 +22,8 @@ struct Slot {
     items: Option<Inventory>,
     loading: bool,
     revision: u64,
+    /// Settings revision the items were scanned with.
+    settings: u64,
     pending: RemovalUpdate,
 }
 struct State {
@@ -30,6 +32,7 @@ struct State {
     listeners: RefCell<Vec<Listener>>,
     waiters: RefCell<Vec<async_channel::Sender<()>>>,
     job: ScanJob,
+    settings_revision: Box<dyn Fn() -> u64>,
     cancel: Arc<AtomicBool>,
 }
 impl Drop for State {
@@ -51,12 +54,17 @@ impl CleanScanStore {
         WeakCleanScanStore(Rc::downgrade(&self.0))
     }
     pub fn new(storage: Arc<Storage>) -> Self {
-        Self::with_job(Arc::new(move |kind, cancel| {
+        let revision = storage.clone();
+        let mut store = Self::with_job(Arc::new(move |kind, cancel| {
             clean_sources::scan(kind, &storage, cancel)
-        }))
+        }));
+        Rc::get_mut(&mut store.0).unwrap().settings_revision =
+            Box::new(move || revision.revision());
+        store
     }
     fn with_job(job: ScanJob) -> Self {
         Self(Rc::new(State {
+            settings_revision: Box::new(|| 0),
             summary_present: std::cell::Cell::new(false),
             slots: RefCell::new(Default::default()),
             listeners: RefCell::new(Vec::new()),
@@ -134,9 +142,14 @@ impl CleanScanStore {
         {
             let mut slots = self.0.slots.borrow_mut();
             let slot = &mut slots[kind.index()];
-            if slot.loading || (!force && slot.items.is_some()) {
+            let settings = (self.0.settings_revision)();
+            // Items scanned before a cleanup setting changed are rescanned on
+            // the next visit; other settings keep them.
+            let current = slot.items.is_some() && slot.settings == settings;
+            if slot.loading || (!force && current) {
                 return;
             }
+            slot.settings = settings;
             slot.loading = true;
             slot.pending = RemovalUpdate::default();
         }
@@ -459,6 +472,39 @@ mod tests {
                 })
             })
             .unwrap();
+    }
+    #[test]
+    fn cleanup_setting_changes_rescan_on_the_next_visit_only() {
+        glib::MainContext::default().block_on(async {
+            let calls = Arc::new(AtomicUsize::new(0));
+            let counted = calls.clone();
+            let mut store = CleanScanStore::with_job(Arc::new(move |_, _| {
+                counted.fetch_add(1, Ordering::SeqCst);
+                Vec::new()
+            }));
+            let settings = Rc::new(std::cell::Cell::new(0));
+            let read = settings.clone();
+            Rc::get_mut(&mut store.0).unwrap().settings_revision = Box::new(move || read.get());
+            let (tx, rx) = async_channel::unbounded();
+            store.subscribe(move |_| {
+                let _ = tx.try_send(());
+            });
+            let kind = CleanPageKind::DevTools;
+            let visit = |store: &CleanScanStore| store.request(kind, false);
+            visit(&store);
+            while store.busy() {
+                rx.recv().await.unwrap();
+            }
+            visit(&store);
+            assert_eq!(calls.load(Ordering::SeqCst), 1);
+            settings.set(1);
+            visit(&store);
+            while store.busy() {
+                rx.recv().await.unwrap();
+            }
+            visit(&store);
+            assert_eq!(calls.load(Ordering::SeqCst), 2);
+        });
     }
     #[test]
     fn visits_reuse_the_same_inventory_and_only_explicit_scans_replace_it() {

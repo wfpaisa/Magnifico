@@ -24,6 +24,13 @@ pub struct ScanSummary {
     pub total: u64,
     pub free: u64,
     pub safe: [u64; 3],
+    /// When the last full scan finished. Older caches lack it and rescan once.
+    #[serde(default)]
+    pub scanned_at: i64,
+    /// Used disk space at that scan, minus what the app freed since. A
+    /// different reading on startup means something else changed the disk.
+    #[serde(default)]
+    pub scan_used: u64,
 }
 impl Default for ScanSummary {
     fn default() -> Self {
@@ -36,6 +43,8 @@ impl Default for ScanSummary {
             total: 0,
             free: 0,
             safe: [0; 3],
+            scanned_at: 0,
+            scan_used: 0,
         }
     }
 }
@@ -114,6 +123,21 @@ static CACHE: Lazy<Cache> = Lazy::new(|| {
     Cache { latest, sender }
 });
 
+/// A full scan is reused for this long when the disk did not change.
+pub const MAX_AGE_SECS: i64 = 12 * 3600;
+impl ScanSummary {
+    /// The cached scan still describes the disk: it is recent and the used
+    /// space moved less than 1 GiB (or 0.5 % of the disk) since, counting
+    /// what the app itself cleaned.
+    pub fn still_valid(&self, now: i64, used_now: u64) -> bool {
+        let tolerance = (1u64 << 30).max(self.total / 200);
+        self.scanned_at > 0
+            && now >= self.scanned_at
+            && now - self.scanned_at < MAX_AGE_SECS
+            && self.scan_used.abs_diff(used_now) < tolerance
+    }
+}
+
 /// Called before GTK initialization so even the initial read stays off GTK.
 pub fn init() {
     Lazy::force(&CACHE);
@@ -158,6 +182,33 @@ mod tests {
         save(&path, &summary).unwrap();
         assert_eq!(load_from(&path), Some(summary));
         assert_eq!(fs::read_dir(path.parent().unwrap()).unwrap().count(), 1);
+    }
+    #[test]
+    fn cache_is_reused_only_while_recent_and_disk_unchanged() {
+        let gib = 1u64 << 30;
+        let summary = ScanSummary {
+            total: 100 * gib,
+            scanned_at: 1_000_000,
+            scan_used: 50 * gib,
+            ..Default::default()
+        };
+        assert!(summary.still_valid(1_000_060, 50 * gib + gib / 2));
+        assert!(!summary.still_valid(1_000_060, 52 * gib));
+        assert!(!summary.still_valid(1_000_000 + MAX_AGE_SECS, 50 * gib));
+        assert!(!summary.still_valid(999_000, 50 * gib));
+        let never = ScanSummary::default();
+        assert!(!never.still_valid(1, 0));
+    }
+    #[test]
+    fn summaries_without_scan_time_still_load() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("summary.json");
+        fs::write(
+            &path,
+            br#"{"version":1,"bytes":[0,0,0,0,0,0,0,0],"counts":[0,0,0,0,0],"trash_bytes":0,"saved_at":0,"total":0,"free":0,"safe":[0,0,0]}"#,
+        )
+        .unwrap();
+        assert_eq!(load_from(&path).unwrap().scanned_at, 0);
     }
     #[test]
     fn missing_and_corrupt_are_ignored() {

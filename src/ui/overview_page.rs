@@ -391,9 +391,7 @@ impl OverviewPage {
             sim_clean.connect_clicked(move |_| sim.simulate_clean());
             page.simulate_load();
         } else if scan_now {
-            page.store.request_all_staggered(true);
-            page.review.request_all_staggered(true);
-            page.refresh();
+            page.start();
         }
         let rendered = page.rendered.clone();
         page.widget.add_tick_callback(move |_, _| {
@@ -463,6 +461,37 @@ impl OverviewPage {
             }
         }
     }
+    /// Reuse the last full scan while it is recent and the disk did not
+    /// change; otherwise scan everything. Pages still scan their own items
+    /// the first time they are opened.
+    fn start(&self) {
+        let cached = crate::services::scan_cache::snapshot();
+        let (tx, rx) = async_channel::bounded(1);
+        crate::runtime().spawn_blocking(move || {
+            let _ = tx.send_blocking(dirs::home_dir().and_then(|home| disk_space(&home)));
+        });
+        let page = self.clone();
+        glib::spawn_future_local(async move {
+            let disk = rx.recv().await.ok().flatten();
+            let now = chrono::Utc::now().timestamp();
+            match (cached, disk) {
+                (Some(cached), Some((total, free))) if cached.still_valid(now, total - free) => {
+                    tracing::debug!("reusing cached scan");
+                    if let Some(data) = page.latest.borrow_mut().as_mut() {
+                        data.total = total;
+                        data.free = free;
+                        data.used = total - free;
+                    }
+                    page.render_cached();
+                }
+                _ => {
+                    page.store.request_all_staggered(true);
+                    page.review.request_all_staggered(true);
+                    page.refresh();
+                }
+            }
+        });
+    }
     pub fn scan_everything(&self) {
         if self.fx.sim {
             self.simulate_load();
@@ -497,13 +526,20 @@ impl OverviewPage {
                 let mut latest = page.latest.borrow_mut();
                 if revision != page.disk_revision.get() {
                     // Keep the local delta when an older disk reading finishes.
-                } else if let Some(previous) = latest.as_mut() {
-                    previous.total = data.total;
-                    previous.used = data.used;
-                    previous.free = data.free;
-                    previous.trash = data.trash;
                 } else {
-                    *latest = Some(data);
+                    let used = data.used;
+                    let reading = match latest.as_mut() {
+                        Some(previous) => {
+                            previous.total = data.total;
+                            previous.used = data.used;
+                            previous.free = data.free;
+                            previous.trash = data.trash;
+                            previous
+                        }
+                        None => latest.insert(data),
+                    };
+                    reading.scanned_at = chrono::Utc::now().timestamp();
+                    reading.scan_used = used;
                 }
             } else {
                 // Keep the last successful readings on refresh failure.
@@ -602,13 +638,13 @@ impl OverviewPage {
             }
             *self.rendered.borrow_mut() = Some(data.clone());
         }
-        self.subtitle.set_text(&tr(
-            if self.store.busy() || self.review.busy() || self.loading.get() {
-                "Scanning…"
+        self.subtitle.set_text(
+            &if self.store.busy() || self.review.busy() || self.loading.get() {
+                tr("Scanning…")
             } else {
-                "Scanned just now"
+                scanned_label(data.scanned_at, chrono::Utc::now().timestamp())
             },
-        ));
+        );
     }
 
     /// Fold the stores' exact snapshots into the readings.
@@ -712,6 +748,7 @@ impl OverviewPage {
             game_count: 10,
             leftover_count: 103,
             app_count: 134,
+            ..Default::default()
         };
         normalize(&mut data);
         data
@@ -1414,6 +1451,34 @@ fn row_tooltip(page: &OverviewPage, data: &Readings, i: usize) -> String {
     }
 }
 
+/// When the readings were measured, so reused results say how old they are.
+fn scanned_label(scanned_at: i64, now: i64) -> String {
+    use chrono::{Local, TimeZone};
+    let age = now - scanned_at;
+    if scanned_at == 0 || (0..120).contains(&age) {
+        return tr("Scanned just now");
+    }
+    if (0..3600).contains(&age) {
+        return tr_args(
+            "Scanned {minutes} min ago",
+            &[("{minutes}", &(age / 60).to_string())],
+        );
+    }
+    let Some(time) = Local.timestamp_opt(scanned_at, 0).single() else {
+        return tr("Scanned just now");
+    };
+    let today = Local::now().date_naive() == time.date_naive();
+    tr_args(
+        "Last scan: {time}",
+        &[(
+            "{time}",
+            &time
+                .format(if today { "%H:%M" } else { "%d/%m %H:%M" })
+                .to_string(),
+        )],
+    )
+}
+
 fn action_button(icon: &str, title: &str, primary: bool) -> gtk4::Button {
     let button = gtk4::Button::new();
     button.add_css_class(if primary {
@@ -1463,6 +1528,8 @@ struct Readings {
     game_count: usize,
     leftover_count: usize,
     app_count: usize,
+    scanned_at: i64,
+    scan_used: u64,
 }
 
 impl From<crate::services::scan_cache::ScanSummary> for Readings {
@@ -1482,6 +1549,8 @@ impl From<crate::services::scan_cache::ScanSummary> for Readings {
             leftover_count,
             model_count,
             game_count,
+            scanned_at: summary.scanned_at,
+            scan_used: summary.scan_used,
         };
         normalize(&mut data);
         data
@@ -1492,6 +1561,7 @@ impl Readings {
         self.free = self.free.saturating_add(freed).min(self.total);
         self.used = self.total.saturating_sub(self.free);
         self.trash = self.trash.saturating_add(trashed);
+        self.scan_used = self.scan_used.saturating_sub(freed);
     }
     fn summary(&self) -> crate::services::scan_cache::ScanSummary {
         crate::services::scan_cache::ScanSummary {
@@ -1508,6 +1578,8 @@ impl Readings {
             total: self.total,
             free: self.free,
             safe: self.safe,
+            scanned_at: self.scanned_at,
+            scan_used: self.scan_used,
             ..Default::default()
         }
     }
@@ -1562,19 +1634,25 @@ fn readings(storage: &Storage, cancel: &Arc<AtomicBool>) -> Readings {
         &system_roots,
         cancel,
     );
-    let disks = sysinfo::Disks::new_with_refreshed_list();
-    if let Some(disk) = disks
-        .list()
-        .iter()
-        .filter(|d| home.starts_with(d.mount_point()))
-        .max_by_key(|d| d.mount_point().components().count())
-    {
-        data.total = disk.total_space();
-        data.free = disk.available_space().min(data.total);
-        data.used = data.total - data.free;
+    if let Some((total, free)) = disk_space(&home) {
+        data.total = total;
+        data.free = free;
+        data.used = total - free;
     }
     normalize(&mut data);
     data
+}
+
+/// Total and free bytes of the disk that holds the home folder.
+fn disk_space(home: &Path) -> Option<(u64, u64)> {
+    let disks = sysinfo::Disks::new_with_refreshed_list();
+    let disk = disks
+        .list()
+        .iter()
+        .filter(|d| home.starts_with(d.mount_point()))
+        .max_by_key(|d| d.mount_point().components().count())?;
+    let total = disk.total_space();
+    Some((total, disk.available_space().min(total)))
 }
 
 fn expand_pattern(path: &Path) -> Vec<PathBuf> {
@@ -1838,6 +1916,14 @@ fn chart_sizes(data: &Readings) -> [u64; 10] {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    #[ignore = "Reads the real home folder; run with --ignored --nocapture"]
+    fn time_overview_readings() {
+        let storage = crate::storage::Storage::new();
+        let t = std::time::Instant::now();
+        let _ = readings(&storage, &Arc::new(AtomicBool::new(false)));
+        eprintln!("overview readings: {:?}", t.elapsed());
+    }
 
     fn disk() -> Readings {
         Readings {

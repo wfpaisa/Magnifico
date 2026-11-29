@@ -3356,3 +3356,11 @@ msgstr "Daten entfernter Flatpak-Apps"
 #: src/models/explanations.rs
 msgid "Settings and files that uninstalled Flatpak apps left in your home folder. Flatpak deletes them permanently; if you install one of these apps again, it starts from scratch."
 msgstr "Einstellungen und Dateien, die deinstallierte Flatpak-Apps in deinem Persönlichen Ordner hinterlassen haben. Flatpak löscht sie dauerhaft; installierst du eine dieser Apps erneut, beginnt sie von vorn."
+
+#: src/ui/overview_page.rs
+msgid "Scanned {minutes} min ago"
+msgstr "Vor {minutes} Min. analysiert"
+
+#: src/ui/overview_page.rs
+msgid "Last scan: {time}"
+msgstr "Letzte Analyse: {time}"
