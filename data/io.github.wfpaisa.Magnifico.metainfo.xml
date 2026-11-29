@@ -59,6 +59,18 @@
   </screenshots>
 
   <releases>
+    <release version="1.0.4" date="2026-11-29">
+      <description>
+        <ul>
+          <li>Actualizar imagen de la aplicación en la documentación</li>
+          <li>Actualizar imagen de la aplicación en la documentación</li>
+          <li>Actualizar descripción de la aplicación en el README.md para incluir detalles sobre el tema personalizado.</li>
+          <li>Agregar traducciones para datos de aplicaciones Flatpak eliminadas en varios archivos de idioma y actualizar la lógica de escaneo en el código fuente.</li>
+          <li>Reuse the last scan on startup and rescan only after cleanup settings change</li>
+          <li>Speed up the full scan</li>
+        </ul>
+      </description>
+    </release>
     <release version="1.0.3" date="2026-11-24">
       <description>
         <ul>
