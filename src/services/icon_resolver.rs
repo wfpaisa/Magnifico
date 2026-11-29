@@ -1,4 +1,4 @@
-//! Icon resolution with freedesktop fallback chain.
+//! Resolución de iconos con cadena de respaldos de freedesktop.
 
 use gtk4::gdk;
 use tracing::{debug, warn};
@@ -20,6 +20,7 @@ pub enum ResolutionType {
 }
 
 impl ResolutionType {
+    /// Proporciona el nombre legible del elemento para mostrarlo en la interfaz.
     pub fn display_name(&self) -> &'static str {
         match self {
             Self::ThemeIcon => "Theme Icon",
@@ -29,30 +30,36 @@ impl ResolutionType {
         }
     }
 
+    /// Indica si se utilizó un icono de respaldo para mostrar el estado del diagnóstico.
     pub fn is_fallback(&self) -> bool {
         !matches!(self, Self::ThemeIcon)
     }
 }
 
-/// Resolves icons using a fallback chain for cross-desktop compatibility.
+/// Resuelve iconos mediante una cadena de respaldos para compatibilidad entre escritorios.
 #[derive(Debug, Clone)]
 pub struct IconResolver {
     resolutions: Vec<IconResolution>,
 }
 
 impl IconResolver {
+    /// Inicializa el estado y las dependencias de este componente para gestionar la resolución
+    /// de iconos.
     pub fn new() -> Self {
         Self {
             resolutions: Vec::new(),
         }
     }
 
+    /// Resuelve un icono del tema o de los recursos integrados para mantener visible la
+    /// representación solicitada.
     pub fn resolve(&mut self, icon_name: &str) -> IconResolution {
         let resolution = self.resolve_internal(icon_name);
         self.resolutions.push(resolution.clone());
         resolution
     }
 
+    /// Recorre la cadena de candidatos para localizar el mejor icono disponible.
     fn resolve_internal(&self, icon_name: &str) -> IconResolution {
         if self.icon_exists_in_theme(icon_name) {
             debug!("Icon '{}' found in current theme", icon_name);
@@ -104,6 +111,7 @@ impl IconResolver {
         }
     }
 
+    /// Consulta el tema de iconos para evitar seleccionar nombres que no puede dibujar.
     fn icon_exists_in_theme(&self, icon_name: &str) -> bool {
         let Some(display) = gdk::Display::default() else {
             return false;
@@ -113,9 +121,10 @@ impl IconResolver {
         icon_theme.has_icon(icon_name)
     }
 
+    /// Reúne los nombres alternativos para resolver iconos ausentes en distintos escritorios.
     fn get_fallbacks(icon_name: &str) -> Vec<&'static str> {
         match icon_name {
-            // Browser icons
+            // Iconos de navegadores
             "firefox" | "firefox-esr" => {
                 vec!["firefox-symbolic", "web-browser", "web-browser-symbolic"]
             }
@@ -128,7 +137,7 @@ impl IconResolver {
             "opera" => vec!["opera-symbolic", "web-browser"],
             "vivaldi" => vec!["vivaldi-symbolic", "web-browser"],
 
-            // System icons
+            // Iconos del sistema
             "folder-symbolic" => vec!["folder", "inode-directory"],
             "user-trash-symbolic" => vec!["user-trash", "trash-empty"],
             "dialog-error-symbolic" => vec!["dialog-error", "error"],
@@ -137,14 +146,14 @@ impl IconResolver {
             "image-x-generic-symbolic" => vec!["image-x-generic", "image"],
             "folder-documents-symbolic" => vec!["folder-documents", "folder"],
 
-            // Security icons
+            // Iconos de seguridad
             "security-high-symbolic" => {
                 vec!["security-high", "dialog-password", "system-lock-screen"]
             }
             "security-medium-symbolic" => vec!["security-medium", "dialog-warning"],
             "security-low-symbolic" => vec!["security-low", "dialog-error"],
 
-            // Action icons
+            // Iconos de acciones
             "edit-delete-symbolic" => vec!["edit-delete", "user-trash"],
             "view-refresh-symbolic" => vec!["view-refresh", "reload"],
             "document-save-symbolic" => vec!["document-save", "save"],
@@ -159,6 +168,8 @@ impl IconResolver {
         }
     }
 
+    /// Busca un icono integrado para mantener la interfaz disponible sin depender del tema del
+    /// sistema.
     fn get_bundled_resource(icon_name: &str) -> Option<String> {
         let browser_icons = [
             (
@@ -204,6 +215,8 @@ impl IconResolver {
         None
     }
 
+    /// Elige un icono genérico cuando no existe uno específico para no dejar el control sin
+    /// representación.
     fn generic_fallback_icon() -> String {
         let generics = [
             "application-x-executable",
@@ -214,6 +227,7 @@ impl IconResolver {
         generics[0].to_string()
     }
 
+    /// Resume los resultados de resolución para diagnosticar iconos ausentes o sustituidos.
     pub fn get_diagnostics_summary(&self) -> IconDiagnostics {
         let total = self.resolutions.len();
         let theme_resolved = self
@@ -247,6 +261,8 @@ impl IconResolver {
         }
     }
 
+    /// Consulta el nombre del tema de iconos para contextualizar los resultados del
+    /// diagnóstico.
     pub fn get_current_theme_name() -> Option<String> {
         gdk::Display::default().map(|display| {
             let theme = gtk4::IconTheme::for_display(&display);
@@ -256,6 +272,8 @@ impl IconResolver {
 }
 
 impl Default for IconResolver {
+    /// Construye los valores iniciales de este tipo para disponer de una configuración de
+    /// referencia en la resolución de iconos.
     fn default() -> Self {
         Self::new()
     }
@@ -272,6 +290,7 @@ pub struct IconDiagnostics {
 }
 
 impl IconDiagnostics {
+    /// Calcula la proporción de iconos resueltos para resumir la cobertura del tema.
     pub fn success_rate(&self) -> f64 {
         if self.total_resolutions == 0 {
             return 100.0;
@@ -280,6 +299,8 @@ impl IconDiagnostics {
         (non_generic as f64 / self.total_resolutions as f64) * 100.0
     }
 
+    /// Comprueba que todos los iconos pudieron resolverse para informar del estado de
+    /// integración.
     pub fn all_resolved(&self) -> bool {
         self.generic_used == 0
     }
@@ -301,6 +322,7 @@ pub enum DesktopEnvironment {
 }
 
 impl DesktopEnvironment {
+    /// Detecta el entorno gráfico para adaptar la resolución y explicar sus capacidades.
     pub fn detect() -> Self {
         if let Ok(desktop) = std::env::var("XDG_CURRENT_DESKTOP") {
             let desktop_lower = desktop.to_lowercase();
@@ -358,6 +380,7 @@ impl DesktopEnvironment {
         Self::Unknown("Unknown".to_string())
     }
 
+    /// Proporciona el nombre legible del elemento para mostrarlo en la interfaz.
     pub fn display_name(&self) -> &str {
         match self {
             Self::Gnome => "GNOME",
@@ -374,6 +397,7 @@ impl DesktopEnvironment {
         }
     }
 
+    /// Indica si la sesión utiliza Wayland para contextualizar el diagnóstico gráfico.
     pub fn is_wayland() -> bool {
         std::env::var("WAYLAND_DISPLAY").is_ok()
             || std::env::var("XDG_SESSION_TYPE")
@@ -381,6 +405,7 @@ impl DesktopEnvironment {
                 .unwrap_or(false)
     }
 
+    /// Devuelve el servidor gráfico detectado para mostrar las características de la sesión.
     pub fn display_server() -> DisplayServer {
         if Self::is_wayland() {
             DisplayServer::Wayland
@@ -400,6 +425,7 @@ pub enum DisplayServer {
 }
 
 impl DisplayServer {
+    /// Proporciona el nombre legible del elemento para mostrarlo en la interfaz.
     pub fn display_name(&self) -> &'static str {
         match self {
             Self::Wayland => "Wayland",
@@ -413,6 +439,7 @@ impl DisplayServer {
 mod tests {
     use super::*;
 
+    /// Verifica que la resolución de iconos recorre los respaldos disponibles.
     #[test]
     fn test_fallback_chain() {
         assert!(!IconResolver::get_fallbacks("firefox").is_empty());
@@ -420,6 +447,7 @@ mod tests {
         assert!(!IconResolver::get_fallbacks("folder-symbolic").is_empty());
     }
 
+    /// Verifica que los recursos integrados resuelven los iconos previstos.
     #[test]
     fn test_bundled_resources() {
         assert!(IconResolver::get_bundled_resource("firefox").is_some());
@@ -428,18 +456,21 @@ mod tests {
         assert!(IconResolver::get_bundled_resource("folder-symbolic").is_none());
     }
 
+    /// Verifica que se reconoce el entorno de escritorio.
     #[test]
     fn test_desktop_environment_detection() {
         let de = DesktopEnvironment::detect();
         assert!(!de.display_name().is_empty());
     }
 
+    /// Verifica que se reconoce el servidor gráfico.
     #[test]
     fn test_display_server_detection() {
         let ds = DesktopEnvironment::display_server();
         assert!(!ds.display_name().is_empty());
     }
 
+    /// Verifica que el diagnóstico refleja la resolución de iconos.
     #[test]
     fn test_icon_diagnostics() {
         let resolver = IconResolver::new();
@@ -450,6 +481,7 @@ mod tests {
         assert!(diags.all_resolved());
     }
 
+    /// Verifica que existe un respaldo genérico cuando falta el icono específico.
     #[test]
     fn test_generic_fallback() {
         let generic = IconResolver::generic_fallback_icon();

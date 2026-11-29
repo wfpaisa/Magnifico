@@ -19,7 +19,7 @@ use std::{
     time::SystemTime,
 };
 
-/// Text and look that differ between the two pages.
+/// Texto y aspecto que difieren entre las dos páginas.
 pub struct Spec {
     pub kind: Kind,
     pub title: &'static str,
@@ -67,6 +67,8 @@ struct Inner {
 }
 
 impl ReviewItemsPage {
+    /// Inicializa el estado y las dependencias de este componente para gestionar la revisión de
+    /// juegos y modelos.
     pub fn new(store: ReviewScanStore, spec: &'static Spec) -> Self {
         let widget = gtk4::Box::new(gtk4::Orientation::Vertical, 18);
         widget.add_css_class("pc-review-page");
@@ -170,16 +172,21 @@ impl ReviewItemsPage {
         page
     }
 
+    /// Devuelve el contenedor visual para integrar este componente en la interfaz.
     pub fn widget(&self) -> &gtk4::Box {
         &self.0.widget
     }
 
+    /// Obtiene el inventario de este componente para ofrecer elementos que el usuario pueda
+    /// revisar.
     fn scan(&self) {
         if !self.0.busy.get() {
             self.0.store.request(self.0.spec.kind, true);
         }
     }
 
+    /// Sincroniza la página con el inventario compartido para reutilizar los resultados del
+    /// análisis.
     fn sync_store(&self) {
         if let Some(snapshot) = self.0.store.items(self.0.spec.kind) {
             let changed = self
@@ -205,6 +212,7 @@ impl ReviewItemsPage {
         self.update();
     }
 
+    /// Filtra los elementos que corresponden a la búsqueda y a las opciones de la vista.
     fn visible(&self) -> Vec<ReviewItem> {
         let query = self.0.search.text().to_lowercase();
         let snapshot = self.0.snapshot.borrow();
@@ -228,6 +236,7 @@ impl ReviewItemsPage {
         items
     }
 
+    /// Regenera las filas visibles para reflejar los filtros y la selección actuales.
     fn render_rows(&self) {
         while let Some(c) = self.0.list.first_child() {
             self.0.list.remove(&c);
@@ -260,6 +269,8 @@ impl ReviewItemsPage {
         self.update();
     }
 
+    /// Construye la fila del juego o modelo con sus datos y acciones para permitir su revisión
+    /// individual.
     fn row(&self, item: ReviewItem) -> gtk4::Button {
         let check = gtk4::CheckButton::new();
         check.set_active(self.0.selected.borrow().contains(&item.location));
@@ -308,6 +319,7 @@ impl ReviewItemsPage {
         row.button
     }
 
+    /// Selecciona el icono o portada del elemento para reconocerlo en la lista.
     fn icon(&self, item: &ReviewItem) -> gtk4::Box {
         let snapshot = self.0.snapshot.borrow();
         let Some(cover) = snapshot.as_ref().and_then(|s| s.covers.get(&item.location)) else {
@@ -338,6 +350,7 @@ impl ReviewItemsPage {
         frame
     }
 
+    /// Actualiza el estado y sus indicadores para reflejar los cambios del usuario.
     fn update(&self) {
         let p = &self.0;
         let busy = p.busy.get() || p.store.loading(p.spec.kind);
@@ -387,6 +400,7 @@ impl ReviewItemsPage {
         }
     }
 
+    /// Presenta la confirmación de la selección antes de iniciar la operación solicitada.
     fn confirm(&self) {
         if self.0.busy.get() {
             return;
@@ -480,6 +494,7 @@ impl ReviewItemsPage {
     }
 }
 
+/// Presenta la fecha de uso disponible para ayudar a valorar si conviene conservar el elemento.
 fn last_used(time: Option<SystemTime>) -> String {
     let Some(days) = time
         .and_then(|t| SystemTime::now().duration_since(t).ok())

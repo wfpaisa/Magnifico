@@ -1,9 +1,9 @@
-//! Find large files and duplicate files in a folder. Both searches only read;
-//! removing what they find goes through `move_to_trash`, so it can be undone.
+//! Busca archivos grandes y archivos duplicados en una carpeta. Ambas búsquedas solo leen;
+//! retirar lo que encuentran pasa por `move_to_trash`, así que puede deshacerse.
 //!
-//! The duplicate search follows Purge's approach (MIT): group by size, then
-//! by a hash of the start and end of each file, and only then hash whole
-//! files, so most files are never read in full.
+//! La búsqueda de duplicados sigue el enfoque de Purge (MIT): agrupar por tamaño, luego
+//! por un hash del inicio y el final de cada archivo, y solo entonces calcular el hash
+//! de archivos completos, de modo que la mayoría de los archivos nunca se leen por entero.
 
 use super::storage_analyzer::{StorageNodeKind, TrashTarget};
 use rayon::prelude::*;
@@ -17,12 +17,12 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::SystemTime;
 use walkdir::WalkDir;
 
-/// At most this many large files are listed, largest first.
+/// Como máximo se listan esta cantidad de archivos grandes, del mayor al menor.
 const MAX_LARGE_FILES: usize = 1000;
-/// Bytes read from each end of a file for the quick duplicate check.
+/// Bytes leídos de cada extremo de un archivo para la comprobación rápida de duplicados.
 const EDGE_BYTES: u64 = 16 * 1024;
 
-/// Rough kind of a file, from its name, for the filter chips.
+/// Tipo aproximado de un archivo, deducido de su nombre, para los chips de filtro.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum FileKind {
     Video,
@@ -37,7 +37,7 @@ pub enum FileKind {
 }
 
 impl FileKind {
-    #[allow(dead_code)] // Retained for file-kind consumers outside the review page.
+    #[allow(dead_code)] // Se conserva para consumidores de tipos de archivo fuera de la página de revisión.
     pub const FILTERS: [FileKind; 8] = [
         Self::Video,
         Self::Image,
@@ -49,6 +49,7 @@ impl FileKind {
         Self::Incomplete,
     ];
 
+    /// Proporciona el título visible para identificar este elemento en la interfaz.
     #[allow(dead_code)]
     pub fn title(self) -> &'static str {
         match self {
@@ -64,6 +65,7 @@ impl FileKind {
         }
     }
 
+    /// Selecciona el nombre del icono que representa este elemento en la interfaz.
     pub fn icon_name(self) -> &'static str {
         match self {
             Self::Video => "pc-video-x-generic-symbolic",
@@ -78,6 +80,7 @@ impl FileKind {
         }
     }
 
+    /// Clasifica el archivo por su nombre para asignarle un tipo legible en la lista.
     pub fn of(path: &Path) -> FileKind {
         let name = path
             .file_name()
@@ -116,7 +119,7 @@ pub struct FoundFile {
     pub path: PathBuf,
     pub size: u64,
     pub modified: Option<SystemTime>,
-    /// Last opened, as far as the file system records it (relatime).
+    /// Última apertura, hasta donde la registra el sistema de archivos (relatime).
     pub accessed: Option<SystemTime>,
     pub kind: FileKind,
     device: u64,
@@ -124,6 +127,8 @@ pub struct FoundFile {
 }
 
 impl FoundFile {
+    /// Construye la entrada a partir de los metadatos para conservar su identidad y tamaño
+    /// revisados.
     fn from_meta(path: PathBuf, meta: &fs::Metadata) -> Self {
         Self {
             kind: FileKind::of(&path),
@@ -136,6 +141,8 @@ impl FoundFile {
         }
     }
 
+    /// Convierte el archivo revisado en un objetivo de papelera para revalidarlo antes de
+    /// moverlo.
     pub fn trash_target(&self) -> TrashTarget {
         TrashTarget {
             path: self.path.clone(),
@@ -147,8 +154,8 @@ impl FoundFile {
     }
 }
 
-/// Regular files under `root` (same disk, symlinks not followed), skipping
-/// the trash and any folder `skip_dir` rejects.
+/// Recorre archivos regulares del mismo disco sin seguir enlaces y omite la papelera y las
+/// carpetas rechazadas para acotar el inventario.
 fn regular_files<'a>(
     root: &'a Path,
     skip_dir: impl Fn(&Path) -> bool + 'a,
@@ -176,8 +183,7 @@ fn regular_files<'a>(
         })
 }
 
-/// Files of at least `min_size` bytes, largest first.
-/// `seen` counts every file looked at, for a progress display.
+/// Reúne y ordena los archivos grandes para facilitar la revisión del mayor espacio ocupado.
 pub fn find_large_files(
     root: &Path,
     min_size: u64,
@@ -185,7 +191,8 @@ pub fn find_large_files(
     cancelled: &AtomicBool,
 ) -> Vec<FoundFile> {
     let mut found = Vec::new();
-    // The smallest retained file is evicted first. For ties, evict the latest.
+    // El archivo retenido más pequeño se expulsa primero. En caso de empate, se expulsa el
+    // más reciente.
     let mut ranking = BinaryHeap::new();
     for (order, (path, meta)) in regular_files(root, |_| false, cancelled).enumerate() {
         seen.fetch_add(1, Ordering::Relaxed);
@@ -210,7 +217,7 @@ pub fn find_large_files(
     }
 
     let ranked = ranking.into_sorted_vec().into_iter();
-    // Reuse the ranked slots to move each result into display order.
+    // Reutiliza los huecos ordenados para llevar cada resultado a su orden de presentación.
     let mut slots: Vec<_> = found.into_iter().map(Some).collect();
     ranked
         .map(|(_, _, slot)| slots[slot].take().unwrap())
@@ -219,22 +226,24 @@ pub fn find_large_files(
 
 #[derive(Debug, Clone)]
 pub struct DuplicateGroup {
-    /// Same content in every file. `files[0]` is the suggested one to keep.
+    /// Mismo contenido en todos los archivos. `files[0]` es el que se sugiere conservar.
     pub files: Vec<FoundFile>,
 }
 
 impl DuplicateGroup {
+    /// Calcula o presenta el tamaño de los datos para informar del espacio que ocupan.
     pub fn size(&self) -> u64 {
         self.files.first().map(|f| f.size).unwrap_or(0)
     }
 
-    /// Space freed by keeping one copy.
+    /// Calcula el espacio de las copias redundantes para estimar cuánto recuperaría eliminar
+    /// duplicados.
     pub fn wasted(&self) -> u64 {
         self.size() * (self.files.len().saturating_sub(1) as u64)
     }
 }
 
-/// Progress of a duplicate search, readable from the UI thread.
+/// Progreso de una búsqueda de duplicados, legible desde el hilo de la interfaz.
 #[derive(Default)]
 pub struct DuplicateProgress {
     pub files_seen: AtomicUsize,
@@ -242,9 +251,8 @@ pub struct DuplicateProgress {
     pub files_hashed: AtomicUsize,
 }
 
-/// Files with identical content under `root`, biggest waste first. Hidden
-/// folders and regenerable build folders are skipped: copies there are
-/// expected and not the user's to tidy.
+/// Confirma contenido idéntico mediante hashes y ordena por espacio desperdiciado; omite
+/// carpetas ocultas y compilaciones regenerables para no proponer copias esperables.
 pub fn find_duplicates(
     root: &Path,
     min_size: u64,
@@ -260,7 +268,8 @@ pub fn find_duplicates(
         name.starts_with('.') || SKIP.contains(&name.as_ref())
     };
 
-    // 1. Same size. Hard links share their data, so each inode counts once.
+    // 1. Mismo tamaño. Los enlaces duros comparten sus datos, así que cada inodo cuenta una
+    // vez.
     let mut by_size: HashMap<u64, Vec<FoundFile>> = HashMap::new();
     let mut inodes = HashSet::new();
     for (path, meta) in regular_files(root, skip_dir, cancelled) {
@@ -281,7 +290,7 @@ pub fn find_duplicates(
         .files_to_hash
         .store(candidates.iter().map(Vec::len).sum(), Ordering::Relaxed);
 
-    // 2. Same start and end, 3. same full hash.
+    // 2. Mismos inicio y fin, 3. mismo hash completo.
     let mut groups: Vec<DuplicateGroup> = candidates
         .into_par_iter()
         .flat_map_iter(|files| {
@@ -308,7 +317,7 @@ pub fn find_duplicates(
     groups
 }
 
-/// Groups of two or more files with the same key; unreadable files drop out.
+/// Divide los candidatos según una clave para reducir las comparaciones de duplicados.
 fn split_by<K: Eq + std::hash::Hash>(
     files: Vec<FoundFile>,
     key: impl Fn(&FoundFile) -> Option<K>,
@@ -322,6 +331,8 @@ fn split_by<K: Eq + std::hash::Hash>(
     groups.into_values().filter(|g| g.len() > 1).collect()
 }
 
+/// Calcula un hash de los extremos para descartar archivos distintos antes de leerlos
+/// completos.
 fn edge_hash(path: &Path, size: u64) -> Option<[u8; 32]> {
     let mut file = fs::File::open(path).ok()?;
     let mut hasher = blake3::Hasher::new();
@@ -337,6 +348,7 @@ fn edge_hash(path: &Path, size: u64) -> Option<[u8; 32]> {
     Some(*hasher.finalize().as_bytes())
 }
 
+/// Calcula el hash de todo el archivo para confirmar la igualdad de contenido entre candidatos.
 fn full_hash(path: &Path, cancelled: &AtomicBool) -> Option<[u8; 32]> {
     let mut file = fs::File::open(path).ok()?;
     let mut hasher = blake3::Hasher::new();
@@ -354,8 +366,8 @@ fn full_hash(path: &Path, cancelled: &AtomicBool) -> Option<[u8; 32]> {
     Some(*hasher.finalize().as_bytes())
 }
 
-/// Order copies so the one most worth keeping comes first: not in a
-/// downloads or temporary folder, then the oldest, then the shortest path.
+/// Prioriza la copia fuera de descargas o temporales, después la más antigua y la ruta más
+/// corta para sugerir cuál conservar.
 fn keep_first(a: &FoundFile, b: &FoundFile) -> std::cmp::Ordering {
     let transient = |file: &FoundFile| {
         file.path.components().any(|c| {
@@ -378,6 +390,7 @@ mod tests {
     use super::*;
     use tempfile::TempDir;
 
+    /// Verifica que el tipo de archivo se deduce de su nombre.
     #[test]
     fn kinds_come_from_the_file_name() {
         assert_eq!(FileKind::of(Path::new("/a/movie.MKV")), FileKind::Video);
@@ -395,6 +408,7 @@ mod tests {
         );
     }
 
+    /// Verifica que los archivos grandes se muestran de mayor a menor tamaño.
     #[test]
     fn large_files_are_listed_largest_first() {
         let dir = TempDir::new().unwrap();
@@ -414,6 +428,8 @@ mod tests {
         assert_eq!(names, ["bigger", "big"]);
     }
 
+    /// Verifica que limitar el inventario conserva el mismo orden estable que ordenar todos los
+    /// archivos.
     #[test]
     fn capped_large_files_match_stable_full_sort() {
         let dir = TempDir::new().unwrap();
@@ -434,13 +450,15 @@ mod tests {
             .map(|entry| entry.0)));
     }
 
+    /// Verifica que los duplicados exigen contenido igual y excluyen enlaces duros y archivos
+    /// distintos de igual tamaño.
     #[test]
     fn finds_copies_but_not_same_sized_or_hard_linked_files() {
         let dir = TempDir::new().unwrap();
         let root = dir.path();
         let content = vec![7u8; 40_000];
         let mut other = content.clone();
-        other[20_000] = 8; // same size, same edges, different middle
+        other[20_000] = 8; // mismo tamaño, mismos extremos, centro distinto
         fs::create_dir_all(root.join("Downloads")).unwrap();
         fs::write(root.join("photo.jpg"), &content).unwrap();
         fs::write(root.join("Downloads/photo.jpg"), &content).unwrap();
@@ -456,7 +474,7 @@ mod tests {
         assert_eq!(groups.len(), 1);
         let files = &groups[0].files;
         assert_eq!(files.len(), 2);
-        // The copy outside Downloads is suggested to keep.
+        // Se sugiere conservar la copia fuera de Downloads.
         assert!(!files[0].path.starts_with(root.join("Downloads")));
         assert_eq!(groups[0].wasted(), 40_000);
     }

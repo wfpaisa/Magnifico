@@ -1,35 +1,39 @@
-//! Disk overview as a waffle grid: 100 × 8 flat square cells, one colour per
-//! category, sorted by weight with the free space last.
+//! Vista general del disco como una cuadrícula tipo waffle: 100 × 8 celdas
+//! cuadradas planas, un color por categoría, ordenadas por peso con el espacio
+//! libre al final.
 //!
-//! The grid keeps its own state between renders, so the page can hand it a
-//! new layout at any time and it animates the difference: cells that change
-//! owner flash white and take the new colour in random order ("pixels"), and
-//! after a cleanup the cells that were removed fly in a straight line to the
-//! Trash button, nearest first, leaving a hole until they land.
+//! La cuadrícula conserva su propio estado entre renderizados, de modo que la
+//! página puede entregarle una nueva distribución en cualquier momento y esta
+//! anima la diferencia: las celdas que cambian de dueño destellan en blanco y
+//! adoptan el nuevo color en orden aleatorio («píxeles»), y tras una limpieza
+//! las celdas eliminadas vuelan en línea recta hacia el botón de la papelera,
+//! primero las más cercanas, dejando un hueco hasta que aterrizan.
 use gtk4::{glib, prelude::*};
 use std::{cell::RefCell, rc::Rc};
 
 pub const COLS: usize = 100;
 pub const ROWS: usize = 8;
-/// Category pages carry a flatter copy of the map.
+/// Las páginas de categoría llevan una copia más achatada del mapa.
 pub const STRIP_ROWS: usize = 5;
-/// Segment id for space whose owner is still being measured: its cells flicker.
+/// Id de segmento para el espacio cuyo dueño aún se está midiendo: sus celdas parpadean.
 pub const PENDING: usize = usize::MAX;
 const GAP: f64 = 1.0;
 const CORNER: f64 = 4.0;
-/// Seconds a cell takes to fade from its white flash to its colour.
+/// Segundos que una celda tarda en pasar del destello blanco a su color.
 const FLASH: f64 = 0.35;
-/// Window in which the cells of one change pick their random moment.
+/// Ventana en la que las celdas de un cambio eligen su momento aleatorio.
 const SCATTER: f64 = 0.7;
 const BLINK: f64 = 0.6;
 const FLIGHT: f64 = 0.5;
-/// Permanent removals: each cell shrinks away over this long, at a random moment.
+/// Eliminaciones permanentes: cada celda se encoge durante este tiempo, en un momento aleatorio.
 const DISSOLVE: f64 = 0.8;
 const DISSOLVE_SPREAD: f64 = 1.2;
 
-/// Small xorshift generator: cells only need to look scattered.
+/// Pequeño generador xorshift: a las celdas solo les hace falta parecer dispersas.
 struct Rng(u64);
 impl Rng {
+    /// Define el rango de una propiedad numérica para controlar sus valores durante las
+    /// animaciones.
     fn double_range(&mut self, low: f64, high: f64) -> f64 {
         self.0 ^= self.0 << 13;
         self.0 ^= self.0 >> 7;
@@ -38,12 +42,14 @@ impl Rng {
     }
 }
 
+/// Obtiene el tiempo de animación para calcular transiciones independientes de la frecuencia de
+/// dibujado.
 fn now() -> f64 {
     glib::monotonic_time() as f64 / 1e6
 }
 
-/// Cells per segment by largest remainder: always sums to `cells`, and any
-/// segment with something in it keeps at least one cell.
+/// Reparte las celdas por restos mayores, llena el total y conserva al menos una por segmento
+/// no vacío para no ocultar categorías pequeñas.
 pub fn allocate(fractions: &[f64], cells: usize) -> Vec<usize> {
     let total: f64 = fractions.iter().map(|f| f.max(0.0)).sum();
     if total <= 0.0 {
@@ -77,7 +83,7 @@ pub fn allocate(fractions: &[f64], cells: usize) -> Vec<usize> {
     counts
 }
 
-/// Owner of every cell, left to right then top to bottom within a column.
+/// Ordena las celdas de los segmentos para construir una distribución visual estable.
 pub fn layout(fractions: &[f64], cells: usize) -> Vec<usize> {
     let mut owner = Vec::with_capacity(cells);
     for (segment, count) in allocate(fractions, cells).into_iter().enumerate() {
@@ -89,27 +95,27 @@ pub fn layout(fractions: &[f64], cells: usize) -> Vec<usize> {
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Phase {
     Settled,
-    /// Becomes `to` at `at`, with a white flash.
+    /// Pasa a `to` en `at`, con un destello blanco.
     Change {
         at: f64,
         to: usize,
     },
-    /// Blinks until `launch`, is a hole until `land`, then turns `free`
-    /// (and afterwards `after`, when the new layout wants something else).
+    /// Parpadea hasta `launch`, es un hueco hasta `land` y después pasa a `free`
+    /// (y más tarde a `after`, cuando la nueva distribución quiera otra cosa).
     Sweep {
         flash_from: f64,
         launch: f64,
         land: f64,
         free: usize,
         after: Option<(f64, usize)>,
-        /// Shrinks in place instead of flying to the Trash.
+        /// Se encoge en su sitio en lugar de volar hacia la papelera.
         dissolve: bool,
     },
 }
 
 #[derive(Clone, Copy)]
 struct Cell {
-    /// Category shown now; `None` while its value has not arrived.
+    /// Categoría mostrada ahora; `None` mientras su valor no haya llegado.
     owner: Option<usize>,
     phase: Phase,
     flashed_at: f64,
@@ -117,22 +123,22 @@ struct Cell {
 
 #[derive(Clone)]
 pub struct GridSegment {
-    /// Stable category id: cells keep it across layouts.
+    /// Id de categoría estable: las celdas lo conservan entre distribuciones.
     pub id: usize,
     pub fraction: f64,
     pub color: &'static str,
-    /// 1.0 is the full colour; less shows it faded.
+    /// 1.0 es el color completo; un valor menor lo muestra atenuado.
     pub alpha: f64,
     pub label: String,
 }
 
 struct State {
     cells: Vec<Cell>,
-    /// Colour token and tooltip by category id.
+    /// Token de color y tooltip por id de categoría.
     info: Vec<Option<(&'static str, String, f64)>>,
     rows: usize,
     highlighted: Option<usize>,
-    /// Hidden grids never tick, so they take every change at once.
+    /// Las cuadrículas ocultas nunca hacen tick, así que aplican cada cambio de golpe.
     instant_when_hidden: bool,
     tick: Option<gtk4::TickCallbackId>,
 }
@@ -154,6 +160,8 @@ mod ratio {
     }
 
     impl ObjectImpl for RatioBox {
+        /// Libera los controles hijos del contenedor para completar correctamente su ciclo de
+        /// vida GTK.
         fn dispose(&self) {
             if let Some(child) = self.obj().first_child() {
                 child.unparent();
@@ -162,10 +170,13 @@ mod ratio {
     }
 
     impl WidgetImpl for RatioBox {
+        /// Declara el modo de negociación de tamaño para adaptar la cuadrícula al ancho
+        /// disponible.
         fn request_mode(&self) -> gtk4::SizeRequestMode {
             gtk4::SizeRequestMode::HeightForWidth
         }
 
+        /// Calcula las dimensiones requeridas para que GTK reserve espacio suficiente al mapa.
         fn measure(&self, orientation: gtk4::Orientation, for_size: i32) -> (i32, i32, i32, i32) {
             let Some(child) = self.obj().first_child() else {
                 return (0, 0, -1, -1);
@@ -175,8 +186,8 @@ mod ratio {
                 let (min, nat, _, _) = child.measure(orientation, -1);
                 return (min, nat, -1, -1);
             }
-            // The height comes from the width in the same pass, so the first
-            // frame is already right.
+            // La altura se deriva del ancho en la misma pasada, así que el
+            // primer fotograma ya es correcto.
             let width = if for_size > 0 {
                 for_size
             } else {
@@ -186,6 +197,8 @@ mod ratio {
             (height, height, -1, -1)
         }
 
+        /// Distribuye el mapa dentro del tamaño asignado para mantener su geometría alineada
+        /// con la vista.
         fn size_allocate(&self, width: i32, height: i32, baseline: i32) {
             if let Some(child) = self.obj().first_child() {
                 child.allocate(width, height, baseline, None);
@@ -195,12 +208,14 @@ mod ratio {
 }
 
 glib::wrapper! {
-    /// Holds the grid and keeps its height proportional to its width.
+    /// Contiene la cuadrícula y mantiene su altura proporcional a su ancho.
     pub struct RatioBox(ObjectSubclass<ratio::RatioBox>)
         @extends gtk4::Widget;
 }
 
 impl RatioBox {
+    /// Inicializa el estado y las dependencias de este componente para gestionar el mapa de
+    /// celdas.
     fn new(child: &gtk4::DrawingArea, rows: usize) -> Self {
         use gtk4::subclass::prelude::ObjectSubclassIsExt;
         let frame: Self = glib::Object::new();
@@ -215,32 +230,35 @@ type HoverHandler = Rc<RefCell<Rc<dyn Fn(Option<usize>)>>>;
 
 #[derive(Clone)]
 pub struct Grid {
-    /// Gives the area its height from the width it gets, in the same pass.
+    /// Asigna al área su altura a partir del ancho que recibe, en la misma pasada.
     frame: RatioBox,
     area: gtk4::DrawingArea,
     state: Rc<RefCell<State>>,
     hover: HoverHandler,
 }
 
-/// Where swept cells go.
+/// A dónde van las celdas barridas.
 pub struct Sweep<'a> {
     pub flights: &'a super::flight_layer::FlightLayer,
-    /// The Trash button; `None` dissolves the cells where they are.
+    /// El botón de la papelera; `None` disuelve las celdas donde están.
     pub target: Option<&'a gtk4::Widget>,
 }
 
 impl Grid {
+    /// Inicializa el estado y las dependencias de este componente para gestionar el mapa de
+    /// celdas.
     pub fn new() -> Self {
         Self::with_rows(ROWS)
     }
 
+    /// Crea una cuadrícula con un número de filas explícito para adaptar el mapa a su contexto.
     pub fn with_rows(rows: usize) -> Self {
         let area = gtk4::DrawingArea::new();
         area.set_hexpand(true);
         area.set_content_width(COLS as i32 * 2);
         area.set_content_height(rows as i32 * 2);
         area.add_css_class("pc-segmented-bar");
-        // Square cells: the height follows the width it is given.
+        // Celdas cuadradas: la altura sigue al ancho que recibe.
         let frame = RatioBox::new(&area, rows);
         let state = Rc::new(RefCell::new(State {
             cells: vec![
@@ -284,7 +302,7 @@ impl Grid {
             handler(None);
         });
         area.add_controller(motion);
-        // A theme switch changes the Cairo colours as well as the CSS ones.
+        // Un cambio de tema modifica los colores de Cairo además de los de CSS.
         let weak = area.downgrade();
         let signal = libadwaita::StyleManager::default().connect_dark_notify(move |_| {
             if let Some(area) = weak.upgrade() {
@@ -305,28 +323,30 @@ impl Grid {
         }
     }
 
+    /// Devuelve el contenedor visual para integrar este componente en la interfaz.
     pub fn widget(&self) -> &RatioBox {
         &self.frame
     }
 
-    /// Called with the category id under the pointer, or `None` when it leaves.
+    /// Actualiza el segmento señalado para destacar la categoría bajo el puntero.
     pub fn set_hover(&self, handler: Rc<dyn Fn(Option<usize>)>) {
         *self.hover.borrow_mut() = handler;
     }
 
+    /// Evita transiciones fuera de pantalla para mostrar el estado actualizado al recuperar la
+    /// vista.
     pub fn set_instant_when_hidden(&self, on: bool) {
         self.state.borrow_mut().instant_when_hidden = on;
     }
 
+    /// Marca los segmentos destacados para distinguir la selección del resto del mapa.
     pub fn set_highlighted(&self, id: Option<usize>) {
         self.state.borrow_mut().highlighted = id;
         self.area.queue_draw();
     }
 
-    /// Show a new layout; `segments` are in display order. Cells that change
-    /// owner animate in random order. With `sweep`, cells that left a
-    /// shrinking category fly to the target first and reflow after landing.
-    /// With `wave`, the cells that change do so in a sweep from left to right.
+    /// Aplica la distribución nueva y anima las celdas que cambian de categoría; permite
+    /// barrido hacia el destino o una onda de izquierda a derecha.
     pub fn update(
         &self,
         segments: Vec<GridSegment>,
@@ -352,8 +372,8 @@ impl Grid {
             .map(|s| s.id)
             .max()
             .map_or(0, |m| m + 1);
-        // A category that just emptied keeps its colour for the cells still
-        // leaving it, instead of falling back to a default one.
+        // Una categoría que acaba de vaciarse conserva su color para las celdas
+        // que todavía la están dejando, en lugar de recurrir a uno por defecto.
         let mut info = std::mem::take(&mut state.info);
         info.resize(slots.max(info.len()), None);
         state.info = info;
@@ -363,7 +383,7 @@ impl Grid {
         state.highlighted = None;
         let first = state.cells.iter().all(|c| c.owner.is_none());
 
-        // Cells leaving the categories that shrank, nearest to the Trash first.
+        // Celdas que salen de las categorías reducidas, primero las más cercanas a la papelera.
         let mut flying: Vec<(usize, f64)> = Vec::new();
         let mut layer_target = None;
         if let (Some(sweep), true, false) = (&sweep, animated, first) {
@@ -410,8 +430,8 @@ impl Grid {
             swept_until = swept_until.max(launch + span);
             swept[i] = Some(launch);
         }
-        // Everything else flips to its final owner at a random moment, after
-        // the sweep when there is one.
+        // Todo lo demás cambia a su dueño final en un momento aleatorio, tras el
+        // barrido cuando lo hay.
         let base = if swept_until > t0 {
             swept_until + 0.25
         } else {
@@ -457,7 +477,7 @@ impl Grid {
                 ..
             } = state.cells[i].phase
             {
-                // A sweep still in flight: only its follow-up can change.
+                // Un barrido todavía en vuelo: solo puede cambiar su continuación.
                 let after = to
                     .filter(|&to| to != free)
                     .map(|to| (base + rng.double_range(0.0, SCATTER), to));
@@ -482,7 +502,7 @@ impl Grid {
             }
             match to {
                 Some(to) if animated => {
-                    // A wave moves left to right; otherwise cells pick any moment.
+                    // Una onda se mueve de izquierda a derecha; si no, las celdas eligen cualquier momento.
                     let at = base
                         + if wave {
                             (i / rows) as f64 / COLS as f64 * SCATTER
@@ -508,6 +528,8 @@ impl Grid {
         }
     }
 
+    /// Activa las actualizaciones por fotograma para ejecutar las transiciones de la
+    /// cuadrícula.
     fn start_tick(&self) {
         if self.state.borrow().tick.is_some() {
             return;
@@ -551,14 +573,16 @@ impl Grid {
     }
 }
 
+/// Calcula el rectángulo de una celda para compartir su posición entre dibujo e interacción.
 fn cell_geometry(width: i32, height: i32, rows: usize) -> (f64, f64, f64) {
-    // The width decides the size. The height catches up one frame later, so
-    // using it here would draw a tiny grid for an instant at start-up.
+    // El ancho decide el tamaño. La altura se actualiza un fotograma más tarde,
+    // así que usarla aquí dibujaría una cuadrícula minúscula un instante al arrancar.
     let size = ((f64::from(width) - GAP * (COLS as f64 - 1.0)) / COLS as f64).max(1.0);
     let used_h = size * rows as f64 + GAP * (rows as f64 - 1.0);
     (size, 0.0, ((f64::from(height) - used_h) / 2.0).max(0.0))
 }
 
+/// Localiza la celda bajo una coordenada para detectar qué categoría señala el usuario.
 fn cell_at(width: i32, height: i32, rows: usize, x: f64, y: f64) -> Option<usize> {
     let (size, ox, oy) = cell_geometry(width, height, rows);
     let col = ((x - ox) / (size + GAP)).floor();
@@ -567,6 +591,7 @@ fn cell_at(width: i32, height: i32, rows: usize, x: f64, y: f64) -> Option<usize
         .then(|| col as usize * rows + row as usize)
 }
 
+/// Obtiene el centro de una celda para usarlo como origen o destino de las animaciones.
 fn cell_center(
     area: &gtk4::DrawingArea,
     layer: &super::flight_layer::FlightLayer,
@@ -584,6 +609,7 @@ fn cell_center(
     Some((f64::from(point.x()), f64::from(point.y()), size))
 }
 
+/// Calcula la separación entre posiciones para ordenar o interpolar los movimientos del mapa.
 fn distance(
     area: &gtk4::DrawingArea,
     layer: &super::flight_layer::FlightLayer,
@@ -596,6 +622,7 @@ fn distance(
         .unwrap_or(f64::MAX)
 }
 
+/// Resuelve un valor del tema para usar colores coherentes en el dibujo de la cuadrícula.
 pub(super) fn lookup(area: &gtk4::DrawingArea, token: &str) -> gtk4::gdk::RGBA {
     let dark = area
         .root()
@@ -610,6 +637,8 @@ pub(super) fn lookup(area: &gtk4::DrawingArea, token: &str) -> gtk4::gdk::RGBA {
         .unwrap_or_else(|| gtk4::gdk::RGBA::new(0.5, 0.5, 0.5, 1.0))
 }
 
+/// Genera una variación estable para distribuir los efectos visuales sin cambios arbitrarios
+/// entre fotogramas.
 fn hash(a: usize, b: u64) -> f64 {
     let mut x =
         (a as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ b.wrapping_mul(0xBF58_476D_1CE4_E5B9);
@@ -619,6 +648,8 @@ fn hash(a: usize, b: u64) -> f64 {
     (x % 1000) as f64 / 1000.0
 }
 
+/// Dibuja las celdas con sus colores y transiciones para representar el reparto de espacio por
+/// categoría.
 fn draw(
     area: &gtk4::DrawingArea,
     cr: &gtk4::cairo::Context,
@@ -629,7 +660,7 @@ fn draw(
     let t = now();
     let rows = state.rows;
     let (size, ox, oy) = cell_geometry(width, height, rows);
-    // Only the four outer corners are rounded.
+    // Solo las cuatro esquinas exteriores están redondeadas.
     let (w, h) = (
         size * COLS as f64 + GAP * (COLS as f64 - 1.0),
         size * rows as f64 + GAP * (rows as f64 - 1.0),
@@ -676,7 +707,7 @@ fn draw(
                     continue;
                 }
                 if t >= launch {
-                    // Shrinks and fades where it stands.
+                    // Se encoge y se desvanece donde está.
                     let s = ((t - launch) / (land - launch)).clamp(0.0, 1.0);
                     let k = 1.0 - s * s;
                     let (color, alpha) = match cell
@@ -704,9 +735,9 @@ fn draw(
                 flash_from, launch, ..
             } => {
                 if t >= launch {
-                    continue; // a hole until the cell lands
+                    continue; // un hueco hasta que la celda aterriza
                 }
-                // Blinks three times before it leaves.
+                // Parpadea tres veces antes de irse.
                 let blink = ((t - flash_from) / BLINK * 3.0 * std::f64::consts::TAU).sin();
                 white = white.max(if blink > 0.0 { 0.85 } else { 0.0 });
                 cell.owner
@@ -737,6 +768,7 @@ mod tests {
     use super::*;
     const CELLS: usize = COLS * ROWS;
 
+    /// Verifica que el reparto de categorías ocupa toda la cuadrícula.
     #[test]
     fn allocation_always_fills_the_grid() {
         for fractions in [
@@ -753,12 +785,14 @@ mod tests {
         assert_eq!(allocate(&[0.0, 0.0], CELLS), vec![0, 0]);
     }
 
+    /// Verifica que los segmentos pequeños conservan al menos una celda.
     #[test]
     fn tiny_segments_keep_one_cell() {
         let counts = allocate(&[0.0001, 0.9999], CELLS);
         assert_eq!(counts, vec![1, CELLS - 1]);
     }
 
+    /// Verifica que las celdas se ordenan de acuerdo con sus segmentos.
     #[test]
     fn layout_orders_cells_by_segment() {
         let owner = layout(&[0.5, 0.25, 0.25], CELLS);

@@ -11,6 +11,7 @@ use crate::{
 use gtk4::{glib, prelude::*};
 use std::{cell::RefCell, rc::Rc, sync::Arc};
 
+/// Construye el acceso a la papelera y sus acciones para consultar su contenido o vaciarla.
 pub fn button(label: &gtk4::Label) -> gtk4::MenuButton {
     let button = gtk4::MenuButton::new();
     button.add_css_class("pc-trash-footer");
@@ -20,13 +21,13 @@ pub fn button(label: &gtk4::Label) -> gtk4::MenuButton {
     label.set_max_width_chars(1);
     label.set_hexpand(true);
     label.set_xalign(0.0);
-    // An empty Trash is not worth a red alert: tell the style when it is.
+    // Una papelera vacía no merece una alerta roja: avisa al estilo de cuándo lo está.
     let weak = button.downgrade();
     label.connect_label_notify(move |label| {
         let text = label.text();
         let tokens: Vec<&str> = text.split_whitespace().collect();
         let empty = tokens.windows(2).any(|pair| pair == ["0", "B"]);
-        // Texts with no size ("Measuring Trash…") keep what was shown.
+        // Los textos sin tamaño ("Midiendo la papelera…") conservan lo que se mostraba.
         if empty || text.chars().any(|c| c.is_ascii_digit()) {
             if let Some(button) = weak.upgrade() {
                 if empty {

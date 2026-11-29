@@ -24,6 +24,7 @@ static TOKIO_RUNTIME: Lazy<Runtime> = Lazy::new(|| {
         })
 });
 
+/// Comparte un único ejecutor Tokio para realizar tareas de fondo fuera del hilo de GTK.
 pub fn runtime() -> &'static Runtime {
     &TOKIO_RUNTIME
 }
@@ -38,6 +39,8 @@ pub const APP_NAME: &str = "Magnífico";
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 pub const DISPLAY_VERSION: &str = VERSION;
 
+/// Prepara los registros, las fuentes y los recursos, y ejecuta la aplicación GTK con sus
+/// opciones de inicio.
 fn main() -> glib::ExitCode {
     Lazy::force(&STARTED);
     glib::set_prgname(Some(APP_ID));

@@ -28,6 +28,8 @@ mod imp {
     }
 
     impl ObjectImpl for CleanupLogPage {
+        /// Completa la inicialización del objeto GTK y conecta su interfaz después de
+        /// construirlo.
         fn constructed(&self) {
             self.parent_constructed();
         }
@@ -43,6 +45,8 @@ glib::wrapper! {
 }
 
 impl CleanupLogPage {
+    /// Inicializa el estado y las dependencias de este componente para gestionar el informe de
+    /// limpieza.
     pub fn new() -> Self {
         let page: Self = glib::Object::builder()
             .property("orientation", gtk4::Orientation::Vertical)
@@ -52,6 +56,7 @@ impl CleanupLogPage {
         page
     }
 
+    /// Construye los controles y conecta sus acciones para que la página pueda usarse.
     fn setup_ui(&self) {
         self.set_margin_top(16);
         self.set_margin_bottom(20);
@@ -149,10 +154,12 @@ impl CleanupLogPage {
         self.imp().summary_label.replace(Some(summary_label));
     }
 
+    /// Obtiene el texto del registro para conservarlo o compartirlo con otros componentes.
     pub fn text(&self) -> String {
         self.imp().log_text.borrow().clone()
     }
 
+    /// Recupera el registro guardado para mantener visible el informe al reconstruir la página.
     pub fn restore_text(&self, text: &str) {
         if let Some(buffer) = self.imp().log_buffer.borrow().as_ref() {
             buffer.set_text(text);
@@ -160,6 +167,8 @@ impl CleanupLogPage {
         self.imp().log_text.replace(text.to_string());
     }
 
+    /// Presenta un resultado nuevo y organiza sus detalles para facilitar la revisión de la
+    /// limpieza.
     pub fn set_result(
         &self,
         clean_result: &CleanResult,
@@ -419,6 +428,8 @@ impl CleanupLogPage {
         self.imp().log_text.replace(log);
     }
 
+    /// Añade rutas procesadas al detalle respetando el límite de elementos para evitar informes
+    /// excesivos.
     fn append_paths(
         log: &mut String,
         heading: &str,
@@ -461,6 +472,7 @@ impl CleanupLogPage {
         Self::append_omitted(log, paths.len().saturating_sub(shown));
     }
 
+    /// Añade rutas con sus motivos para explicar los fallos u omisiones del resultado.
     fn append_path_reasons(
         log: &mut String,
         heading: &str,
@@ -504,6 +516,7 @@ impl CleanupLogPage {
         Self::append_omitted(log, entries.len().saturating_sub(shown));
     }
 
+    /// Añade mensajes de la operación para conservar el contexto del informe.
     fn append_messages(
         log: &mut String,
         heading: &str,
@@ -543,6 +556,7 @@ impl CleanupLogPage {
         Self::append_omitted(log, entries.len().saturating_sub(shown));
     }
 
+    /// Inserta una línea mientras haya capacidad para mantener acotado el tamaño del registro.
     fn push_detail_line(log: &mut String, line: &str) -> bool {
         if log.len().saturating_add(line.len()) > MAX_LOG_DETAIL_BYTES {
             return false;
@@ -551,6 +565,7 @@ impl CleanupLogPage {
         true
     }
 
+    /// Informa de las líneas omitidas para que un registro limitado no parezca completo.
     fn append_omitted(log: &mut String, omitted: usize) {
         if omitted > 0 {
             let _ = writeln!(
@@ -566,6 +581,8 @@ impl CleanupLogPage {
 }
 
 impl Default for CleanupLogPage {
+    /// Construye los valores iniciales de este tipo para disponer de una configuración de
+    /// referencia en el informe de limpieza.
     fn default() -> Self {
         Self::new()
     }
@@ -575,6 +592,7 @@ impl Default for CleanupLogPage {
 mod tests {
     use super::*;
 
+    /// Verifica que el registro limita el número de elementos detallados.
     #[test]
     fn detail_log_is_bounded_by_item_count() {
         let paths: Vec<_> = (0..MAX_LOG_DETAIL_ITEMS + 20)

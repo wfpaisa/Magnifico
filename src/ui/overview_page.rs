@@ -20,8 +20,8 @@ use std::{
     },
 };
 
-/// Rows 6 (AI models), 7 (games) and 8 (everything else) only show when
-/// something was found.
+/// Las filas 6 (modelos de IA), 7 (juegos) y 8 (todo lo demás) solo se muestran
+/// cuando se encontró algo.
 const TITLES: [&str; 10] = [
     "App Caches",
     "Dev Tools",
@@ -59,9 +59,9 @@ const TOKENS: [&str; 10] = [
     "pc_chart_free",
 ];
 const FREE: usize = 9;
-/// Segment id of the grey, unselected used space on a category page.
+/// Id de segmento del espacio usado gris y no seleccionado en una página de categoría.
 const STRIP_USED: usize = 10;
-/// Opacity of the cells of a category page that are not selected.
+/// Opacidad de las celdas de una página de categoría que no están seleccionadas.
 const STRIP_FADED: f64 = 0.28;
 
 #[derive(Clone, Copy)]
@@ -70,7 +70,7 @@ enum Tag {
     Review,
     Careful,
 }
-/// How much care each category needs before anything in it is removed.
+/// Cuánta precaución requiere cada categoría antes de eliminar algo de ella.
 const TAGS: [Tag; 9] = [
     Tag::Safe,
     Tag::Safe,
@@ -83,29 +83,29 @@ const TAGS: [Tag; 9] = [
     Tag::Careful,
 ];
 
-/// State that outlives the page's re-renders: the grid keeps animating while
-/// the rows and labels around it are rebuilt.
+/// Estado que sobrevive a los redibujados de la página: la cuadrícula sigue
+/// animándose mientras las filas y etiquetas a su alrededor se reconstruyen.
 struct Fx {
     grid: Grid,
-    /// The map shown on top of each category page, by category index.
+    /// El mapa mostrado sobre cada página de categoría, por índice de categoría.
     strips: RefCell<Vec<(usize, Grid)>>,
     flights: FlightLayer,
     trash: RefCell<glib::WeakRef<gtk4::Widget>>,
-    /// A removal is being applied: its cells fly to the Trash.
+    /// Se está aplicando una eliminación: sus celdas vuelan hacia la papelera.
     sweep_next: Cell<bool>,
-    /// The coming removal deleted for good: cells dissolve instead of
-    /// flying to the Trash.
+    /// La eliminación inmediata borró para siempre: las celdas se disuelven en
+    /// lugar de volar hacia la papelera.
     dissolve_next: Cell<bool>,
-    /// Hold renders until the removal has reached every store.
+    /// Retener los renderizados hasta que la eliminación llegue a todos los almacenes.
     hold: Cell<bool>,
-    /// Categories (bit per index, bit 8 = everything else) still being
-    /// measured when the page was last drawn.
+    /// Categorías (un bit por índice, bit 8 = todo lo demás) que seguían midiéndose
+    /// cuando se dibujó la página por última vez.
     waiting: Cell<u16>,
-    /// Categories in the order their size arrived while analysing: cells
-    /// already placed never move until the final sort.
+    /// Categorías en el orden en que llegó su tamaño durante el análisis: las celdas
+    /// ya colocadas no se mueven hasta la ordenación final.
     arrival: RefCell<Vec<usize>>,
-    /// `MAGNIFICO_SIM`: fake readings drive the page so the animations can be
-    /// watched without scanning or deleting anything.
+    /// `MAGNIFICO_SIM`: lecturas falsas controlan la página para poder observar las
+    /// animaciones sin analizar ni borrar nada.
     sim: bool,
     sim_mask: Cell<u16>,
     sim_run: Cell<u32>,
@@ -155,10 +155,11 @@ pub struct OverviewPage {
     fx: Rc<Fx>,
 }
 
-/// Cells of the disk map, heaviest category first and the free space last.
+/// Ordena las categorías por tamaño y coloca el espacio libre al final para construir el mapa
+/// del disco.
 fn build_segments(data: &Readings, waiting: u16, arrival: &[usize]) -> Vec<GridSegment> {
-    // Space still being measured flickers; it is everything left over
-    // once every category is known, so it is the last to settle.
+    // El espacio aún midiéndose parpadea; es todo lo que sobra una vez que se
+    // conoce cada categoría, así que es el último en asentarse.
     let is_waiting = |i: usize| waiting & (1 << i) != 0;
     let mut chart = chart_sizes(&Readings {
         sizes: {
@@ -183,7 +184,7 @@ fn build_segments(data: &Readings, waiting: u16, arrival: &[usize]) -> Vec<GridS
         by_weight.push(8);
     }
     if waiting != 0 && !arrival.is_empty() {
-        // Still analysing: keep each category where it landed.
+        // Todavía analizando: dejar cada categoría donde aterrizó.
         let mut placed: Vec<usize> = arrival
             .iter()
             .copied()
@@ -234,9 +235,8 @@ fn build_segments(data: &Readings, waiting: u16, arrival: &[usize]) -> Vec<GridS
     segments
 }
 
-/// Map of a category page: every cell is that category, the whole map being
-/// everything the page lists. What is selected shows in full colour, the rest
-/// faded like an unticked item.
+/// Representa toda una categoría con su color y atenúa lo no seleccionado para mostrar el
+/// alcance de la selección de la página.
 fn strip_segments(data: &Readings, category: usize, selected: u64, total: u64) -> Vec<GridSegment> {
     let total = if total > 0 {
         total
@@ -276,6 +276,8 @@ fn strip_segments(data: &Readings, category: usize, selected: u64, total: u64) -
 }
 
 impl OverviewPage {
+    /// Inicializa el estado y las dependencias de este componente para gestionar el resumen del
+    /// almacenamiento.
     pub fn new(
         storage: Arc<Storage>,
         store: CleanScanStore,
@@ -305,7 +307,7 @@ impl OverviewPage {
         let simulating = std::env::var_os("MAGNIFICO_SIM").is_some();
         let sim_clean = gtk4::Button::with_label("Simular limpieza");
         if simulating {
-            // Nothing real is scanned or deleted in the simulation.
+            // En la simulación no se analiza ni se borra nada real.
             clean.set_visible(false);
             actions.append(&sim_clean);
         }
@@ -408,6 +410,8 @@ impl OverviewPage {
         page
     }
 
+    /// Construye el receptor de cambios para actualizar el resumen cuando cambian los
+    /// inventarios.
     fn listener(&self) -> impl Fn() + 'static {
         let widget = self.widget.downgrade();
         let body = self.body.downgrade();
@@ -461,9 +465,8 @@ impl OverviewPage {
             }
         }
     }
-    /// Reuse the last full scan while it is recent and the disk did not
-    /// change; otherwise scan everything. Pages still scan their own items
-    /// the first time they are opened.
+    /// Reutiliza el resumen reciente si el disco no ha cambiado o solicita nuevas mediciones;
+    /// cada página obtiene sus propios objetivos al abrirse por primera vez.
     fn start(&self) {
         let cached = crate::services::scan_cache::snapshot();
         let (tx, rx) = async_channel::bounded(1);
@@ -492,6 +495,8 @@ impl OverviewPage {
             }
         });
     }
+    /// Solicita actualizar todas las categorías para reconstruir el resumen completo del
+    /// almacenamiento.
     pub fn scan_everything(&self) {
         if self.fx.sim {
             self.simulate_load();
@@ -501,6 +506,8 @@ impl OverviewPage {
         self.review.request_all(true);
         self.refresh();
     }
+    /// Actualiza la vista con el estado disponible para mantener la información mostrada al
+    /// día.
     pub fn refresh(&self) {
         if self.fx.sim {
             return;
@@ -525,7 +532,7 @@ impl OverviewPage {
             if let Ok(data) = rx.recv().await {
                 let mut latest = page.latest.borrow_mut();
                 if revision != page.disk_revision.get() {
-                    // Keep the local delta when an older disk reading finishes.
+                    // Conservar el delta local cuando termina una lectura de disco más antigua.
                 } else {
                     let used = data.used;
                     let reading = match latest.as_mut() {
@@ -542,7 +549,7 @@ impl OverviewPage {
                     reading.scan_used = used;
                 }
             } else {
-                // Keep the last successful readings on refresh failure.
+                // Conservar las últimas lecturas correctas si falla el refresco.
                 page.subtitle
                     .set_text(&tr("Scan could not finish. Try scanning again."));
             }
@@ -551,6 +558,8 @@ impl OverviewPage {
         });
     }
 
+    /// Sincroniza el indicador de carga con los análisis pendientes para mostrar su progreso
+    /// conjunto.
     fn update_loader(&self) {
         use super::review_scan_store::Kind;
         use crate::services::clean_sources::CleanPageKind;
@@ -573,6 +582,8 @@ impl OverviewPage {
             phase.unwrap_or("Disk usage"),
         );
     }
+    /// Presenta el resumen persistido mientras se obtienen inventarios actuales para reducir la
+    /// espera inicial.
     pub fn render_cached(&self) {
         if self.fx.hold.get() {
             return;
@@ -628,7 +639,7 @@ impl OverviewPage {
             let sizes: [u64; 6] = data.sizes[..6].try_into().unwrap();
             let trash = data.trash;
             if sweep {
-                // The sidebar numbers change once the cells have landed.
+                // Las cifras de la barra lateral cambian cuando las celdas han aterrizado.
                 let on_sizes = self.on_sizes.clone();
                 glib::timeout_add_local_once(std::time::Duration::from_millis(1700), move || {
                     on_sizes(sizes, trash)
@@ -647,7 +658,8 @@ impl OverviewPage {
         );
     }
 
-    /// Fold the stores' exact snapshots into the readings.
+    /// Integra los inventarios compartidos en las mediciones para mantener coherentes el
+    /// resumen y las páginas de detalle.
     fn merge_stores(&self, data: &mut Readings) {
         for kind in [
             crate::services::clean_sources::CleanPageKind::AppCaches,
@@ -664,8 +676,9 @@ impl OverviewPage {
                 .map(|i| i.bytes)
                 .sum();
         }
-        // Counts and bytes come from the exact snapshots displayed by the
-        // review pages; disk categorization must never replace these totals.
+        // Los recuentos y bytes provienen de las instantáneas exactas que muestran las
+        // páginas de revisión; la categorización del disco nunca debe sustituir estos
+        // totales.
         if let Some(large) = self.review.large() {
             data.sizes[3] = large.bytes();
             data.large_count = large.files.len();
@@ -686,8 +699,8 @@ impl OverviewPage {
         }
     }
 
-    /// Bit per category still being measured; bit 8 (everything else) is
-    /// unknown whenever anything else is.
+    /// Marca con un bit cada categoría pendiente y mantiene desconocido el resto del disco
+    /// mientras falten mediciones para no presentar totales parciales como definitivos.
     fn waiting_mask(&self) -> u16 {
         if self.fx.sim {
             return self.fx.sim_mask.get();
@@ -722,6 +735,8 @@ impl OverviewPage {
         mask
     }
 
+    /// Construye mediciones simuladas para revisar la presentación del resumen sin analizar el
+    /// disco.
     fn sim_readings() -> Readings {
         const GB: u64 = 1_000_000_000;
         let gb = |tenths: u64| tenths * GB / 10;
@@ -754,7 +769,7 @@ impl OverviewPage {
         data
     }
 
-    /// Simulation: the categories arrive one by one, like a real scan.
+    /// Simula la llegada progresiva de categorías para comprobar sus transiciones visuales.
     fn simulate_load(&self) {
         let full = Self::sim_readings();
         let run = self.fx.sim_run.get() + 1;
@@ -798,7 +813,8 @@ impl OverviewPage {
         );
     }
 
-    /// Simulation: first the safe items go, then a quarter of the games.
+    /// Simula una limpieza para revisar cómo cambian las mediciones y las animaciones del
+    /// resumen.
     fn simulate_clean(&self) {
         if let Some(data) = self.latest.borrow_mut().as_mut() {
             let safe: u64 = data.safe.iter().sum();
@@ -819,7 +835,7 @@ impl OverviewPage {
         self.fx.sweep_next.set(false);
     }
 
-    /// Simulation: part of one category goes, as if a selection was removed.
+    /// Simula una categoría para comprobar su presentación sin depender de datos reales.
     fn simulate_category(&self, category: usize) {
         let (picked, listed) = super::selection_bus::state(category);
         let listed = if listed > 0 {
@@ -831,7 +847,7 @@ impl OverviewPage {
                 .map_or(0, |data| data.sizes[category])
         };
         if picked == 0 {
-            // First the page "selects" 40%, then it removes it.
+            // Primero la página «selecciona» el 40 % y luego lo elimina.
             super::selection_bus::report(category, listed * 2 / 5, listed);
             return;
         }
@@ -845,7 +861,7 @@ impl OverviewPage {
             data.apply_disk_delta(cut, 0);
         }
         self.fx.sweep_next.set(true);
-        // Simulation: removals alternate between the Trash and permanent.
+        // Simulación: las eliminaciones se alternan entre la papelera y la permanente.
         static PERMANENT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
         self.fx
             .dissolve_next
@@ -856,6 +872,8 @@ impl OverviewPage {
         self.fx.dissolve_next.set(false);
     }
 
+    /// Descuenta las eliminaciones confirmadas para actualizar el estado sin repetir el
+    /// análisis.
     pub fn apply_removed(&self, update: &crate::services::removal_update::RemovalUpdate) {
         self.disk_revision.set(self.disk_revision.get() + 1);
         {
@@ -873,10 +891,9 @@ impl OverviewPage {
         self.fx.dissolve_next.set(false);
     }
 
-    /// Put a copy of the disk map under the header of a category page, with
-    /// that category in colour. Its cells fly to the Trash on removals.
+    /// Conecta una franja de categoría al resumen para compartir segmentos y cambios de tamaño.
     pub fn attach_strip(&self, page: &gtk4::Widget, category: usize) {
-        // Pages that show a loading state keep their content inside a stack.
+        // Las páginas que muestran un estado de carga mantienen su contenido dentro de una pila.
         let content = page
             .first_child()
             .and_then(|child| child.downcast::<gtk4::Stack>().ok())
@@ -900,7 +917,7 @@ impl OverviewPage {
                 false,
             );
         }
-        // The uninstaller has two maps and shows the one of its active tab.
+        // El desinstalador tiene dos mapas y muestra el de su pestaña activa.
         let shown =
             move || !matches!(category, 4 | 5) || super::selection_bus::apps_view() == category;
         strip.widget().set_visible(shown());
@@ -913,7 +930,7 @@ impl OverviewPage {
             }
         });
         if self.fx.sim {
-            // Simulation: clicking the map removes 40% of that category.
+            // Simulación: pulsar el mapa elimina el 40 % de esa categoría.
             let click = gtk4::GestureClick::new();
             click.set_button(0);
             click.set_propagation_phase(gtk4::PropagationPhase::Capture);
@@ -924,8 +941,7 @@ impl OverviewPage {
         self.fx.strips.borrow_mut().push((category, strip));
     }
 
-    /// The selection of a category page changed: repaint its map. While a
-    /// removal is on its way the next render does it, flying the cells.
+    /// Actualiza las franjas conectadas para reflejar las nuevas mediciones de almacenamiento.
     fn refresh_strips(&self, category: usize) {
         if self.fx.hold.get() || self.fx.sweep_next.get() {
             return;
@@ -950,18 +966,18 @@ impl OverviewPage {
         }
     }
 
-    /// The Trash button the cleaned cells fly to.
+    /// Registra el destino visual de la papelera para dirigir hacia él los efectos de limpieza.
     pub fn set_trash_target(&self, target: &impl IsA<gtk4::Widget>) {
         self.fx.trash.borrow().set(Some(target.upcast_ref()));
     }
 
-    /// A removal is about to reach the stores: wait for the final numbers and
-    /// show the cells leaving for the Trash instead of reflowing them.
+    /// Prepara los efectos y el descuento de una retirada para representar su resultado desde
+    /// la vista actual.
     pub fn begin_removal(&self) {
         self.fx.hold.set(true);
         self.fx.sweep_next.set(true);
         let page = self.clone();
-        // Never stay frozen if the removal path ends without reaching us.
+        // No quedarse nunca congelado si el camino de la eliminación termina sin llegar hasta aquí.
         glib::timeout_add_local_once(std::time::Duration::from_secs(4), move || {
             if page.fx.hold.replace(false) {
                 page.fx.sweep_next.set(false);
@@ -969,6 +985,8 @@ impl OverviewPage {
             }
         });
     }
+    /// Solicita vaciar la papelera y actualiza el resumen con el espacio y contenido
+    /// resultantes.
     pub fn empty_trash(&self, bytes: u64, remaining: u64) {
         self.disk_revision.set(self.disk_revision.get() + 1);
         {
@@ -980,6 +998,7 @@ impl OverviewPage {
         self.render_cached();
     }
 
+    /// Persiste las mediciones del resumen para recuperarlas al iniciar otra sesión.
     pub fn save_summary(&self) {
         if self.fx.sim {
             return;
@@ -989,12 +1008,14 @@ impl OverviewPage {
         }
     }
 
+    /// Descarta las mediciones anteriores para preparar un resumen nuevo sin mezclar
+    /// resultados.
     fn clear_readings(&self) {
         let Some(header) = self.body.first_child() else {
             return;
         };
-        // The grid stays in place: its allocation is needed to launch the
-        // cells towards the Trash.
+        // La cuadrícula se queda en su sitio: su distribución se necesita para lanzar
+        // las celdas hacia la papelera.
         let grid: gtk4::Widget = self.fx.grid.widget().clone().upcast();
         let mut next = header.next_sibling();
         while let Some(child) = next {
@@ -1005,6 +1026,8 @@ impl OverviewPage {
         }
     }
 
+    /// Reconstruye la presentación a partir del estado actual para reflejar los datos
+    /// disponibles.
     fn render(
         &self,
         data: &Readings,
@@ -1013,7 +1036,7 @@ impl OverviewPage {
         sweep: bool,
     ) {
         let animated = libadwaita::is_animations_enabled(&self.body);
-        // Numbers count towards their new value while the cells fly away.
+        // Las cifras cuentan hacia su nuevo valor mientras las celdas se van volando.
         let (delay, span) = if sweep { (0.6, 1.1) } else { (0.0, 0.5) };
         let tween_from =
             |old: Option<u64>, new: u64| if animated { old.unwrap_or(new) } else { new };
@@ -1058,7 +1081,7 @@ impl OverviewPage {
             total.set_text(&tr("Disk usage unavailable"));
         }
 
-        // The grid outlives this render so its animations keep running.
+        // La cuadrícula sobrevive a este redibujado para que sus animaciones sigan activas.
         let is_waiting = |i: usize| waiting & (1 << i) != 0;
         let (order, wave) = {
             let mut arrival = self.fx.arrival.borrow_mut();
@@ -1070,7 +1093,7 @@ impl OverviewPage {
                 }
                 (arrival.clone(), false)
             } else {
-                // Analysis is over: the final sort sweeps across the map.
+                // El análisis terminó: la ordenación final barre el mapa.
                 let wave = !arrival.is_empty();
                 arrival.clear();
                 (Vec::new(), wave)
@@ -1098,8 +1121,8 @@ impl OverviewPage {
                 })
             }
         };
-        // Category pages carry their own copy of the map; only the one on
-        // screen sends cells to the Trash.
+        // Las páginas de categoría llevan su propia copia del mapa; solo la que está
+        // en pantalla envía celdas a la papelera.
         for (category, strip) in self.fx.strips.borrow().iter() {
             let (selected, total) = super::selection_bus::state(*category);
             strip.update(
@@ -1119,11 +1142,11 @@ impl OverviewPage {
             self.body.append(self.fx.grid.widget());
         }
 
-        // Rows: heaviest first; categories still being measured wait at the end.
+        // Filas: primero las más pesadas; las categorías aún midiéndose esperan al final.
         let pending = is_waiting;
         let mut order: Vec<usize> = (0..9)
-            // AI models, games and everything else appear only when the scan
-            // found some.
+            // Modelos de IA, juegos y todo lo demás aparecen solo cuando el análisis
+            // encontró alguno.
             .filter(|&i| !((6..9).contains(&i) && data.sizes[i] == 0 && !pending(i)))
             .collect();
         order.sort_by_key(|&i| (pending(i), std::cmp::Reverse(data.sizes[i])));
@@ -1133,7 +1156,7 @@ impl OverviewPage {
             .map(|&i| data.sizes[i])
             .max()
             .unwrap_or(0);
-        // Every column shares its width between the header and all rows.
+        // Cada columna reparte su ancho entre la cabecera y todas las filas.
         let names = gtk4::SizeGroup::new(gtk4::SizeGroupMode::Horizontal);
         let details = gtk4::SizeGroup::new(gtk4::SizeGroupMode::Horizontal);
         let tags = gtk4::SizeGroup::new(gtk4::SizeGroupMode::Horizontal);
@@ -1176,7 +1199,7 @@ impl OverviewPage {
             let title = gtk4::Label::new(Some(&tr(TITLES[i])));
             title.add_css_class("pc-row-title");
             title.set_xalign(0.0);
-            // Long names give way first, so the details keep their room.
+            // Los nombres largos ceden primero, para que los detalles conserven su espacio.
             title.set_ellipsize(gtk4::pango::EllipsizeMode::End);
             title.set_max_width_chars(32);
             names.add_widget(&title);
@@ -1190,7 +1213,7 @@ impl OverviewPage {
             detail.add_css_class("pc-secondary");
             detail.add_css_class("pc-row-detail");
             detail.set_xalign(0.0);
-            // Takes the room the text needs; it only shortens in a narrow window.
+            // Ocupa el espacio que el texto necesita; solo se acorta en una ventana estrecha.
             detail.set_ellipsize(gtk4::pango::EllipsizeMode::End);
             detail.set_hexpand(true);
             details.add_widget(&detail);
@@ -1209,7 +1232,7 @@ impl OverviewPage {
             tags.add_widget(&tag);
             line.append(&tag);
 
-            // "28.5% - 208.8 GB" on top, the fourteen-square bar under it.
+            // «28.5 % - 208.8 GB» arriba y, debajo, la barra de catorce cuadrados.
             let column = gtk4::Box::new(gtk4::Orientation::Vertical, 4);
             column.set_valign(gtk4::Align::Center);
             let filled = if waiting_row || largest == 0 || data.sizes[i] == 0 {
@@ -1266,7 +1289,7 @@ impl OverviewPage {
         }
         self.body.append(&card);
 
-        // One hover handler for rows and cells: dim everything else.
+        // Un solo gestor de hover para filas y celdas: atenuar todo lo demás.
         let grid = self.fx.grid.clone();
         let hover: Rc<dyn Fn(Option<usize>)> = Rc::new(move |id| {
             for (i, button) in buttons.iter().enumerate() {
@@ -1299,7 +1322,7 @@ impl OverviewPage {
             button.add_controller(motion);
         }
 
-        // Nothing in the Trash, nothing to warn about.
+        // Nada en la papelera, nada que advertir.
         if data.trash > 0 {
             let foot = gtk4::Label::new(Some(&tr_args("{size} of the used space is already in the Trash. Empty it in Files to free the space.", &[("{size}", &size(data.trash))])));
             foot.set_xalign(0.0);
@@ -1312,6 +1335,7 @@ impl OverviewPage {
 
 const MINI_CELLS: usize = 14;
 
+/// Construye una tarjeta compacta para presentar una cifra de almacenamiento y su acción.
 fn small_tile(color: &str, icon: &str) -> gtk4::Box {
     let tile = gtk4::Box::new(gtk4::Orientation::Horizontal, 0);
     tile.add_css_class("pc-icon-tile");
@@ -1330,7 +1354,7 @@ fn small_tile(color: &str, icon: &str) -> gtk4::Box {
     tile
 }
 
-/// Fourteen flat squares: how much of the largest category this one holds.
+/// Construye una barra compacta para comparar el tamaño relativo de una categoría.
 fn mini_bar(token: &'static str, filled: usize) -> gtk4::DrawingArea {
     const CELL: f64 = 7.0;
     const CELL_H: f64 = 5.0;
@@ -1370,7 +1394,7 @@ fn mini_bar(token: &'static str, filled: usize) -> gtk4::DrawingArea {
     area
 }
 
-/// Count a label from `from` to `to` after `delay` seconds, over `span` seconds.
+/// Interpola una medición durante su transición para evitar saltos bruscos en los indicadores.
 fn tween(
     label: &gtk4::Label,
     from: u64,
@@ -1400,7 +1424,7 @@ fn tween(
     });
 }
 
-/// The row's detail column: counts, or how much of it is safe to clean.
+/// Construye el detalle textual de una categoría para contextualizar su tamaño en el resumen.
 fn row_detail(page: &OverviewPage, data: &Readings, i: usize) -> String {
     if i < 3 {
         return size(data.safe[i]);
@@ -1412,7 +1436,7 @@ fn row_detail(page: &OverviewPage, data: &Readings, i: usize) -> String {
         .to_string()
 }
 
-/// Full explanation of the row, shown on hover.
+/// Prepara la explicación emergente de una categoría para ampliar la información de su fila.
 fn row_tooltip(page: &OverviewPage, data: &Readings, i: usize) -> String {
     let detail = match i {
         0..=2 => tr_args("{size} safe to clean", &[("{size}", &size(data.safe[i]))]),
@@ -1451,7 +1475,8 @@ fn row_tooltip(page: &OverviewPage, data: &Readings, i: usize) -> String {
     }
 }
 
-/// When the readings were measured, so reused results say how old they are.
+/// Formatea el estado de una medición para distinguir resultados disponibles y categorías
+/// pendientes.
 fn scanned_label(scanned_at: i64, now: i64) -> String {
     use chrono::{Local, TimeZone};
     let age = now - scanned_at;
@@ -1479,6 +1504,7 @@ fn scanned_label(scanned_at: i64, now: i64) -> String {
     )
 }
 
+/// Construye una acción del resumen para acceder a la revisión o limpieza de una categoría.
 fn action_button(icon: &str, title: &str, primary: bool) -> gtk4::Button {
     let button = gtk4::Button::new();
     button.add_css_class(if primary {
@@ -1492,8 +1518,7 @@ fn action_button(icon: &str, title: &str, primary: bool) -> gtk4::Button {
     button.set_child(Some(&content));
     button
 }
-/// Primary cleanup button: the old blue "Clean" pill with the app's bolt,
-/// at the size of the Purge-style header buttons.
+/// Construye el acceso a la limpieza para continuar desde el resumen al plan revisable.
 fn clean_go_button(title: &str) -> gtk4::Button {
     let button = gtk4::Button::new();
     button.add_css_class("pc-clean-go");
@@ -1504,9 +1529,11 @@ fn clean_go_button(title: &str) -> gtk4::Button {
     button.set_child(Some(&content));
     button
 }
+/// Calcula o presenta el tamaño de los datos para informar del espacio que ocupan.
 fn size(bytes: u64) -> String {
     bytesize::ByteSize(bytes).to_string()
 }
+/// Calcula una proporción acotada para dibujar barras y segmentos con valores válidos.
 fn fraction(bytes: u64, total: u64) -> f64 {
     if total == 0 {
         0.0
@@ -1533,6 +1560,7 @@ struct Readings {
 }
 
 impl From<crate::services::scan_cache::ScanSummary> for Readings {
+    /// Convierte los datos de origen al tipo de destino para reutilizarlos en este flujo.
     fn from(summary: crate::services::scan_cache::ScanSummary) -> Self {
         let mut sizes = [0; 10];
         sizes[..8].copy_from_slice(&summary.bytes);
@@ -1557,12 +1585,16 @@ impl From<crate::services::scan_cache::ScanSummary> for Readings {
     }
 }
 impl Readings {
+    /// Ajusta el uso del disco con las eliminaciones confirmadas para actualizar el resumen sin
+    /// volver a medirlo.
     fn apply_disk_delta(&mut self, freed: u64, trashed: u64) {
         self.free = self.free.saturating_add(freed).min(self.total);
         self.used = self.total.saturating_sub(self.free);
         self.trash = self.trash.saturating_add(trashed);
         self.scan_used = self.scan_used.saturating_sub(freed);
     }
+    /// Convierte las mediciones actuales en un resumen persistible para reutilizar sus cifras
+    /// al iniciar.
     fn summary(&self) -> crate::services::scan_cache::ScanSummary {
         crate::services::scan_cache::ScanSummary {
             bytes: self.sizes[..8].try_into().unwrap(),
@@ -1585,8 +1617,11 @@ impl Readings {
     }
 }
 
-// Measurements are read-only and independent of enabled deletion rules. Each
-// inode belongs to one category, including caches inside installed app data.
+// Las mediciones son de solo lectura e independientes de las reglas de borrado activadas.
+// Cada inodo pertenece a una categoría, incluidas las cachés dentro de los datos de
+// aplicaciones instaladas.
+/// Recupera las mediciones de un resumen guardado para reconstruir el estado inicial de la
+/// vista.
 fn readings(storage: &Storage, cancel: &Arc<AtomicBool>) -> Readings {
     let Some(home) = dirs::home_dir() else {
         return Readings::default();
@@ -1643,7 +1678,7 @@ fn readings(storage: &Storage, cancel: &Arc<AtomicBool>) -> Readings {
     data
 }
 
-/// Total and free bytes of the disk that holds the home folder.
+/// Obtiene el espacio del volumen personal para contextualizar las categorías del resumen.
 fn disk_space(home: &Path) -> Option<(u64, u64)> {
     let disks = sysinfo::Disks::new_with_refreshed_list();
     let disk = disks
@@ -1655,6 +1690,8 @@ fn disk_space(home: &Path) -> Option<(u64, u64)> {
     Some((total, disk.available_space().min(total)))
 }
 
+/// Resuelve un patrón de ruta para localizar las ubicaciones de almacenamiento que deben
+/// medirse.
 fn expand_pattern(path: &Path) -> Vec<PathBuf> {
     glob::glob(&path.to_string_lossy())
         .ok()
@@ -1662,10 +1699,13 @@ fn expand_pattern(path: &Path) -> Vec<PathBuf> {
         .unwrap_or_default()
 }
 
+/// Comprueba si una ruta queda bajo una raíz para asignarla a la categoría correspondiente.
 fn under(path: &Path, roots: &[PathBuf]) -> bool {
     roots.iter().any(|r| path.starts_with(r))
 }
 
+/// Recorre las ubicaciones y acumula sus tamaños sin duplicar identidades para construir las
+/// mediciones del resumen.
 #[allow(clippy::too_many_arguments)]
 fn measure(
     home: &Path,
@@ -1690,10 +1730,11 @@ fn measure(
     roots.extend(dev_roots.iter().cloned());
     roots.extend(app_roots.iter().cloned());
     roots.push(home.to_path_buf());
-    // Each file lands in a category by its path alone, so a root inside
-    // another root adds nothing: walking it again only costs time. A root
-    // reached through a symlink keeps its own walk, done first, and claims
-    // its files before the other walks see them again by another path.
+    // Cada archivo cae en una categoría solo por su ruta, así que una raíz dentro
+    // de otra raíz no aporta nada: recorrerla otra vez solo cuesta tiempo. Una raíz
+    // alcanzada mediante un enlace simbólico conserva su propio recorrido, hecho
+    // primero, y reclama sus archivos antes de que los demás recorridos los vuelvan
+    // a ver por otra ruta.
     let (linked, real): (Vec<_>, Vec<_>) = roots
         .into_iter()
         .filter_map(|root| root.canonicalize().ok().map(|c| (c == root, root)))
@@ -1733,7 +1774,7 @@ fn measure(
     data
 }
 
-/// Walks folders in parallel and adds each regular file to its category.
+/// Recorre carpetas en paralelo y añade cada archivo regular a su categoría.
 struct Walk<'a> {
     home: &'a Path,
     trash: &'a Path,
@@ -1743,19 +1784,21 @@ struct Walk<'a> {
     orphan_paths: &'a [PathBuf],
     system_roots: &'a [PathBuf],
     cancel: &'a AtomicBool,
-    /// Files the symlinked roots counted, by device and inode.
+    /// Archivos que contaron las raíces con enlaces simbólicos, por dispositivo e inodo.
     seen_before: std::collections::HashSet<(u64, u64)>,
-    /// Files counted in this walk: hard links, or every file with `claim_all`.
+    /// Archivos contados en este recorrido: enlaces duros, o todos los archivos con `claim_all`.
     claimed: std::sync::Mutex<std::collections::HashSet<(u64, u64)>>,
     claim_all: bool,
     total: std::sync::Mutex<Readings>,
 }
 
 impl Walk<'_> {
+    /// Ejecuta la medición de una categoría para publicar su resultado en el resumen
+    /// compartido.
     fn run(&self, roots: Vec<PathBuf>) {
         rayon::scope(|scope| {
             for root in roots {
-                // Like walkdir, follow a root that is itself a symlink.
+                // Como walkdir, seguir una raíz que es en sí un enlace simbólico.
                 let Ok(meta) = std::fs::metadata(&root) else {
                     continue;
                 };
@@ -1770,6 +1813,7 @@ impl Walk<'_> {
         });
     }
 
+    /// Visita una entrada del recorrido para clasificar y contabilizar su espacio.
     fn visit<'s>(&'s self, scope: &rayon::Scope<'s>, dir: PathBuf) {
         if self.cancel.load(Ordering::Relaxed) {
             return;
@@ -1793,6 +1837,8 @@ impl Walk<'_> {
         self.merge(&part);
     }
 
+    /// Combina las mediciones parciales para construir los totales del inventario de
+    /// almacenamiento.
     fn merge(&self, part: &Readings) {
         let mut total = self.total.lock().unwrap();
         for (sum, value) in total.sizes.iter_mut().zip(part.sizes) {
@@ -1805,6 +1851,7 @@ impl Walk<'_> {
         total.large_count += part.large_count;
     }
 
+    /// Añade una medición al acumulador evitando duplicados para mantener fieles los totales.
     fn add(&self, path: &Path, meta: &std::fs::Metadata, data: &mut Readings) {
         use std::os::unix::fs::MetadataExt;
         let id = (meta.dev(), meta.ino());
@@ -1837,8 +1884,8 @@ impl Walk<'_> {
         if let Some(index) = index {
             data.sizes[index] += bytes;
             if index < 3 {
-                // Journal retention is decided in System; reporting the
-                // whole active journal as safe would overstate cleanup.
+                // La retención del registro del sistema se decide en Sistema; informar
+                // todo el registro activo como seguro exageraría la limpieza.
                 let journal = self
                     .system_roots
                     .iter()
@@ -1851,6 +1898,8 @@ impl Walk<'_> {
     }
 }
 
+/// Consulta Flatpak en el ámbito indicado para interpretar las referencias instaladas o sin
+/// uso.
 fn flatpak_lines(scope: &str, args: &[&str]) -> Vec<String> {
     std::process::Command::new("flatpak")
         .arg(scope)
@@ -1870,6 +1919,8 @@ fn flatpak_lines(scope: &str, args: &[&str]) -> Vec<String> {
         .unwrap_or_default()
 }
 
+/// Localiza despliegues Flatpak sin uso resolviendo solo su enlace activo para evitar recorrer
+/// enlaces arbitrarios o duplicar OSTree.
 fn unused_flatpak_paths(data_dir: &Path, system_flatpak: &Path) -> Vec<PathBuf> {
     let mut paths = Vec::new();
     for (scope, base) in [
@@ -1879,8 +1930,9 @@ fn unused_flatpak_paths(data_dir: &Path, system_flatpak: &Path) -> Vec<PathBuf> 
         let apps = flatpak_lines(scope, &["list", "--app", "--columns=runtime"]);
         let runtimes = flatpak_lines(scope, &["list", "--runtime", "--columns=ref"]);
         for reference in crate::services::system_preview::flatpak_unused(&apps, &runtimes) {
-            // Resolve only the deployment's active link, never walk arbitrary
-            // symlinks within the deployment or follow the OSTree repo twice.
+            // Resolver solo el enlace activo del despliegue, nunca recorrer enlaces
+            // simbólicos arbitrarios dentro del despliegue ni seguir el repositorio
+            // OSTree dos veces.
             let relative = reference.strip_prefix("runtime/").unwrap_or(&reference);
             if relative.split('/').count() != 3
                 || relative.split('/').any(|s| s == ".." || s.is_empty())
@@ -1900,6 +1952,7 @@ fn unused_flatpak_paths(data_dir: &Path, system_flatpak: &Path) -> Vec<PathBuf> 
     paths
 }
 
+/// Cuenta aplicaciones instaladas y deduplica sus lanzadores para no inflar el resumen.
 fn installed_app_count(home: &Path, data_dir: &Path, system_flatpak: &Path) -> usize {
     let mut apps = std::collections::HashSet::new();
     for root in [data_dir.join("flatpak/app"), system_flatpak.join("app")] {
@@ -1986,19 +2039,25 @@ fn installed_app_count(home: &Path, data_dir: &Path, system_flatpak: &Path) -> u
     apps.len()
 }
 
+/// Reconoce únicamente la carpeta de caché de la aplicación Flatpak para proteger sus datos
+/// persistentes.
 fn flatpak_cache(path: &Path, home: &Path) -> bool {
     path.strip_prefix(home.join(".var/app"))
         .ok()
         .and_then(|p| p.components().nth(1))
         .is_some_and(|c| c.as_os_str() == "cache")
 }
+/// Ajusta las mediciones del resumen para mantener consistentes sus categorías y totales.
 fn normalize(data: &mut Readings) {
     data.sizes[8] = data.used.saturating_sub(data.sizes[..8].iter().sum());
     data.sizes[9] = data.free;
 }
 
-// System and Flatpak data may live outside the home volume. Keep the measured
-// row sizes intact; fit only the chart to the home volume's used space.
+// Los datos del sistema y de Flatpak pueden vivir fuera del volumen personal. Conservar
+// intactos los tamaños medidos de las filas; ajustar solo el gráfico al espacio usado del
+// volumen personal.
+/// Ajusta solo el gráfico al espacio usado del volumen personal y conserva intactos los tamaños
+/// medidos de cada fila.
 fn chart_sizes(data: &Readings) -> [u64; 10] {
     let mut chart = data.sizes;
     let known: u64 = chart[..8].iter().sum();
@@ -2015,6 +2074,8 @@ fn chart_sizes(data: &Readings) -> [u64; 10] {
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// Mide el tiempo del resumen sobre la carpeta personal real para diagnosticar su
+    /// rendimiento mediante una prueba manual.
     #[test]
     #[ignore = "Reads the real home folder; run with --ignored --nocapture"]
     fn time_overview_readings() {
@@ -2024,6 +2085,8 @@ mod tests {
         eprintln!("overview readings: {:?}", t.elapsed());
     }
 
+    /// Construye mediciones de disco de prueba para comprobar el resumen con datos
+    /// reproducibles.
     fn disk() -> Readings {
         Readings {
             total: 1_000,
@@ -2034,6 +2097,7 @@ mod tests {
         }
     }
 
+    /// Verifica que las categorías permanecen en su posición durante la llegada de mediciones.
     #[test]
     fn analysing_keeps_categories_where_they_landed() {
         let ids = |waiting, arrival: &[usize]| -> Vec<usize> {
@@ -2042,16 +2106,17 @@ mod tests {
                 .map(|s| s.id)
                 .collect()
         };
-        // Category 5 landed first, then 1: the heavier 7 and 6 wait after them.
+        // La categoría 5 aterrizó primero y luego la 1: las más pesadas, 7 y 6, esperan después.
         let early = ids(0b1100_0100, &[5, 1]);
         assert_eq!(&early[..2], &[5, 1]);
-        // Category 0 arriving later goes after, nothing moves.
+        // La categoría 0, que llega después, va detrás; nada se mueve.
         let later = ids(0b1100_0000, &[5, 1, 0, 2, 3, 4]);
         assert_eq!(&later[..6], &[5, 1, 0, 2, 3, 4]);
-        // Done: sorted by weight, the largest first.
+        // Listo: ordenado por peso, el mayor primero.
         assert_eq!(ids(0, &[])[0], 8);
     }
 
+    /// Verifica que el mapa de categoría resalta toda la selección con un único color.
     #[test]
     fn category_map_is_all_one_colour_with_the_selection_in_full() {
         let ids = |segments: &[GridSegment]| segments.iter().map(|s| s.id).collect::<Vec<_>>();
@@ -2061,12 +2126,14 @@ mod tests {
         let some = strip_segments(&disk(), 0, 250, 1_000);
         assert_eq!(ids(&some), [0, STRIP_USED]);
         assert!((some[0].fraction - 0.25).abs() < 1e-9 && some[0].alpha == 1.0);
-        // Everything selected leaves nothing faded.
+        // Con todo seleccionado no queda nada atenuado.
         let all = strip_segments(&disk(), 0, u64::MAX, 1_000);
         assert!((all[0].fraction - 1.0).abs() < 1e-9);
         assert!(all[1].fraction.abs() < 1e-9);
     }
 
+    /// Verifica que los descuentos de disco conservan las categorías y el resumen puede
+    /// persistirse.
     #[test]
     fn local_disk_deltas_preserve_categories_and_round_trip_the_summary() {
         let mut data = Readings {
@@ -2088,6 +2155,7 @@ mod tests {
         assert_eq!((data.free, data.used, data.trash), (370, 630, 0));
     }
 
+    /// Verifica que el gráfico se ajusta al volumen personal sin recortar los tamaños medidos.
     #[test]
     fn chart_fits_home_without_truncating_measured_sizes() {
         let mut data = Readings {
@@ -2103,11 +2171,15 @@ mod tests {
         assert_eq!(data.sizes[1], 50);
         assert_eq!(data.safe, [50, 50, 40]);
     }
+    /// Crea un archivo temporal de tamaño conocido para verificar las mediciones de
+    /// almacenamiento.
     fn fixture_file(path: &Path, size: u64) {
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::File::create(path).unwrap().set_len(size).unwrap();
     }
 
+    /// Verifica que el resumen mide cachés, datos del sistema y aplicaciones aunque sus reglas
+    /// no estén habilitadas.
     #[test]
     fn measures_safe_caches_system_payloads_and_apps_without_enabled_rules() {
         let dir = tempfile::tempdir().unwrap();
@@ -2147,7 +2219,7 @@ mod tests {
         ] {
             fixture_file(&path, bytes);
         }
-        // Multiple roots and hard links must not inflate any byte totals.
+        // Varias raíces y enlaces duros no deben inflar ningún total de bytes.
         std::fs::hard_link(packages.join("package.pkg.tar.zst"), packages.join("copy")).unwrap();
         let data = measure(
             &home,
@@ -2162,10 +2234,12 @@ mod tests {
         assert_eq!(data.sizes[..6], [71, 50, 210, 6_000_000, 330, 130]);
         assert_eq!(data.safe, [71, 50, 140]);
         assert_eq!(data.large_count, 1);
-        assert_eq!(data.app_count, 2); // Same Flatpak in both scopes plus AppImage.
+        assert_eq!(data.app_count, 2); // El mismo Flatpak en ambos ámbitos más el AppImage.
         assert_eq!(data.trash, 120);
     }
 
+    /// Verifica que el recuento de aplicaciones elimina lanzadores duplicados y omite entradas
+    /// ocultas.
     #[test]
     fn installed_app_count_deduplicates_launchers_and_ignores_hidden_entries() {
         let dir = tempfile::tempdir().unwrap();
@@ -2208,6 +2282,8 @@ mod tests {
         assert_eq!(installed_app_count(&home, &local, &system_flatpak), 3);
     }
 
+    /// Verifica que solo el directorio de caché de la aplicación Flatpak se clasifica como
+    /// caché.
     #[test]
     fn flatpak_cache_is_only_the_app_cache_directory() {
         let home = Path::new("/home/test");

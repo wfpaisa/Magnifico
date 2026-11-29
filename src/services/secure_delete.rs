@@ -1,12 +1,13 @@
-//! Overwrite-then-unlink deletion for sensitive files, plus checks that tell
-//! the user how much an overwrite can actually guarantee on their disk.
+//! Borrado por sobrescritura y posterior desvinculación para archivos sensibles, además de
+//! comprobaciones que indican cuánto puede garantizar realmente una sobrescritura en el disco
+//! del usuario.
 //!
-//! An overwrite replaces the file's contents through the same inode, so on a
-//! classic in-place filesystem (ext4, xfs) on a spinning disk the old data is
-//! gone. On SSDs the drive's wear leveling may keep the old blocks around
-//! until TRIM, and on copy-on-write filesystems (btrfs, zfs) the new data goes
-//! to new blocks. Full-disk encryption is the only real guarantee there; the
-//! UI says so instead of promising "unrecoverable".
+//! Una sobrescritura reemplaza el contenido del archivo a través del mismo inodo, así que en
+//! un sistema de archivos clásico in situ (ext4, xfs) sobre un disco magnético los datos
+//! antiguos desaparecen. En SSD el desgaste nivelado de la unidad puede conservar los bloques
+//! antiguos hasta el TRIM, y en sistemas de archivos copy-on-write (btrfs, zfs) los datos
+//! nuevos van a bloques nuevos. El cifrado de disco completo es la única garantía real en esos
+//! casos; la interfaz lo dice así en lugar de prometer que es «irrecuperable».
 
 use std::ffi::CString;
 use std::fs::{self, File, OpenOptions};
@@ -18,23 +19,19 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 const CHUNK: usize = 1024 * 1024;
 
-/// How a file was removed by [`secure_delete_file`].
+/// Cómo se retiró el archivo mediante [`secure_delete_file`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SecureOutcome {
-    /// Contents overwritten with random data, truncated, renamed, unlinked.
+    /// Contenido sobrescrito con datos aleatorios, truncado, renombrado y desvinculado.
     Overwritten,
-    /// The file has other hard links: overwriting would destroy the data
-    /// under its other names, so only this name was removed.
+    /// El archivo tiene otros enlaces duros: sobrescribir destruiría los datos
+    /// bajo sus demás nombres, así que solo se retiró este nombre.
     UnlinkedOnlyHardLinked,
 }
 
-/// Overwrite `path` with random data, truncate it, give it a random name and
-/// unlink it. `expected` is the metadata the caller verified (owner, not a
-/// symlink); the file actually opened must be that same inode, so a file
-/// swapped in after the check is never touched.
-///
-/// Cancellation stops the overwrite early, but the file is still truncated
-/// and unlinked: a half-overwritten file is useless to keep.
+/// Comprueba que el inode abierto coincide con los metadatos revisados, sobrescribe con datos
+/// aleatorios, trunca, renombra y desvincula; cancelar acorta la sobrescritura, pero completa
+/// la retirada para no conservar datos inutilizables.
 pub fn secure_delete_file(
     path: &Path,
     expected: &fs::Metadata,
@@ -67,7 +64,7 @@ pub fn secure_delete_file(
     file.sync_all()?;
     drop(file);
 
-    // Remove the original name from the directory entry as well.
+    // Retira también el nombre original de la entrada de directorio.
     let renamed = rename_to_random_name(path, opened.ino())?;
     sync_parent(&renamed);
     fs::remove_file(&renamed)?;
@@ -76,6 +73,8 @@ pub fn secure_delete_file(
     Ok(SecureOutcome::Overwritten)
 }
 
+/// Reemplaza el contenido por bytes aleatorios para ejecutar la fase de sobrescritura del
+/// borrado seguro.
 fn overwrite_with_random(file: &mut File, len: u64, cancelled: &AtomicBool) -> io::Result<()> {
     let mut buffer = vec![0u8; CHUNK];
     let mut remaining = len;
@@ -91,10 +90,11 @@ fn overwrite_with_random(file: &mut File, len: u64, cancelled: &AtomicBool) -> i
     file.flush()
 }
 
+/// Llena el búfer con datos aleatorios para evitar reutilizar un patrón fijo de sobrescritura.
 fn fill_random(buffer: &mut [u8]) -> io::Result<()> {
     let mut filled = 0;
     while filled < buffer.len() {
-        // SAFETY: the pointer and length describe the unfilled tail of `buffer`.
+        // SAFETY: el puntero y la longitud describen la parte aún sin llenar de `buffer`.
         let n = unsafe {
             libc::getrandom(
                 buffer[filled..].as_mut_ptr().cast(),
@@ -114,8 +114,8 @@ fn fill_random(buffer: &mut [u8]) -> io::Result<()> {
     Ok(())
 }
 
-/// Rename to a random name in the same directory without replacing anything
-/// (`RENAME_NOREPLACE`), and confirm the renamed entry is still our inode.
+/// Renombra dentro del mismo directorio con RENAME_NOREPLACE y confirma el inode para no
+/// sustituir otro archivo ni retirar un objetivo cambiado.
 fn rename_to_random_name(path: &Path, ino: u64) -> io::Result<PathBuf> {
     let parent = path.parent().unwrap_or_else(|| Path::new("."));
     let from = CString::new(path.as_os_str().as_bytes())?;
@@ -127,7 +127,7 @@ fn rename_to_random_name(path: &Path, ino: u64) -> io::Result<PathBuf> {
         let target = parent.join(format!(".magnifico-{}", name));
         let to = CString::new(target.as_os_str().as_bytes())?;
 
-        // SAFETY: both arguments are valid NUL-terminated paths.
+        // SAFETY: ambos argumentos son rutas válidas terminadas en NUL.
         let rc = unsafe {
             libc::renameat2(
                 libc::AT_FDCWD,
@@ -140,7 +140,7 @@ fn rename_to_random_name(path: &Path, ino: u64) -> io::Result<PathBuf> {
         if rc == 0 {
             let moved = fs::symlink_metadata(&target)?;
             if moved.ino() != ino {
-                // Someone swapped the entry between our checks; put it back.
+                // Alguien intercambió la entrada entre nuestras comprobaciones; la devolvemos.
                 let _ = fs::rename(&target, path);
                 return Err(io::Error::other("file changed during secure deletion"));
             }
@@ -149,8 +149,8 @@ fn rename_to_random_name(path: &Path, ino: u64) -> io::Result<PathBuf> {
         let error = io::Error::last_os_error();
         match error.raw_os_error() {
             Some(libc::EEXIST) => continue,
-            // Filesystems without RENAME_NOREPLACE: delete under the
-            // original name rather than fail the whole cleanup.
+            // Sistemas de archivos sin RENAME_NOREPLACE: se borra bajo el
+            // nombre original en lugar de fallar toda la limpieza.
             Some(libc::EINVAL) | Some(libc::ENOSYS) => return Ok(path.to_path_buf()),
             _ => return Err(error),
         }
@@ -158,6 +158,7 @@ fn rename_to_random_name(path: &Path, ino: u64) -> io::Result<PathBuf> {
     Ok(path.to_path_buf())
 }
 
+/// Sincroniza el directorio padre para persistir los cambios de nombre o desvinculación.
 fn sync_parent(path: &Path) {
     if let Some(parent) = path.parent() {
         if let Ok(dir) = File::open(parent) {
@@ -166,22 +167,24 @@ fn sync_parent(path: &Path) {
     }
 }
 
-/// What an overwrite can guarantee for files under a given path.
+/// Qué puede garantizar una sobrescritura para archivos bajo una ruta dada.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct StorageFacts {
-    /// The underlying disk reports itself as non-rotational (SSD/NVMe).
+    /// El disco subyacente se informa como no rotacional (SSD/NVMe).
     pub solid_state: bool,
-    /// Copy-on-write filesystem (btrfs, zfs, bcachefs): overwrites go to new blocks.
+    /// Sistema de archivos copy-on-write (btrfs, zfs, bcachefs): las sobrescrituras van a
+    /// bloques nuevos.
     pub copy_on_write: bool,
-    /// The filesystem sits on a dm-crypt (LUKS) device.
+    /// El sistema de archivos reside en un dispositivo dm-crypt (LUKS).
     pub encrypted: bool,
 }
 
+/// Recoge características del almacenamiento para explicar las limitaciones del borrado seguro.
 pub fn storage_facts(path: &Path) -> StorageFacts {
     let mut facts = StorageFacts::default();
 
     if let Ok(c_path) = CString::new(path.as_os_str().as_bytes()) {
-        // SAFETY: statfs writes into the zeroed struct we own.
+        // SAFETY: statfs escribe en la estructura puesta a cero que poseemos.
         let mut stat: libc::statfs = unsafe { std::mem::zeroed() };
         if unsafe { libc::statfs(c_path.as_ptr(), &mut stat) } == 0 {
             const BTRFS: i64 = 0x9123_683E;
@@ -202,7 +205,7 @@ pub fn storage_facts(path: &Path) -> StorageFacts {
         return facts;
     };
 
-    // Walk this device and everything below it (dm-crypt, LVM, partitions).
+    // Recorre este dispositivo y todo lo que hay debajo de él (dm-crypt, LVM, particiones).
     let mut stack = vec![block];
     let mut seen = 0;
     while let Some(device) = stack.pop() {
@@ -213,7 +216,7 @@ pub fn storage_facts(path: &Path) -> StorageFacts {
         if read_trimmed(&device.join("dm/uuid")).is_some_and(|u| u.starts_with("CRYPT-")) {
             facts.encrypted = true;
         }
-        // A partition has no queue of its own; its parent disk does.
+        // Una partición no tiene cola propia; la tiene su disco padre.
         let rotational = read_trimmed(&device.join("queue/rotational"))
             .or_else(|| read_trimmed(&device.parent()?.join("queue/rotational")));
         if rotational.as_deref() == Some("0") {
@@ -231,6 +234,7 @@ pub fn storage_facts(path: &Path) -> StorageFacts {
     facts
 }
 
+/// Lee y recorta un atributo del sistema para interpretar las características del dispositivo.
 fn read_trimmed(path: &Path) -> Option<String> {
     fs::read_to_string(path).ok().map(|s| s.trim().to_string())
 }
@@ -241,6 +245,7 @@ mod tests {
     use std::io::Read;
     use tempfile::TempDir;
 
+    /// Verifica que el borrado seguro sobrescribe el contenido antes de desvincular el archivo.
     #[test]
     fn overwrites_contents_before_unlinking() {
         let dir = TempDir::new().unwrap();
@@ -248,8 +253,8 @@ mod tests {
         let secret = b"SECRET-SESSION-TOKEN".repeat(10_000);
         fs::write(&path, &secret).unwrap();
 
-        // Keep a second handle open: after unlink it still sees the inode,
-        // so we can check what was left on it.
+        // Se mantiene abierto un segundo descriptor: tras la desvinculación sigue viendo el
+        // inodo, así que podemos comprobar qué quedó en él.
         let mut witness = File::open(&path).unwrap();
         let meta = fs::symlink_metadata(&path).unwrap();
         let outcome = secure_delete_file(&path, &meta, &AtomicBool::new(false)).unwrap();
@@ -259,10 +264,11 @@ mod tests {
         let mut left = Vec::new();
         witness.read_to_end(&mut left).unwrap();
         assert!(left.is_empty(), "file must be truncated");
-        // No stray renamed file is left behind.
+        // No queda ningún archivo renombrado suelto.
         assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 0);
     }
 
+    /// Verifica que la sobrescritura reemplaza todos los bytes del archivo.
     #[test]
     fn overwrite_replaces_every_byte() {
         let dir = TempDir::new().unwrap();
@@ -275,10 +281,11 @@ mod tests {
         let data = fs::read(&path).unwrap();
         assert_eq!(data.len(), secret.len());
         let same = data.iter().filter(|b| **b == 0xAA).count();
-        // Random data matches 0xAA in about 1/256 of the bytes.
+        // Los datos aleatorios coinciden con 0xAA en torno a 1/256 de los bytes.
         assert!(same < data.len() / 100, "{} bytes unchanged", same);
     }
 
+    /// Verifica que el borrado no destruye el contenido conservado por otro enlace duro.
     #[test]
     fn hard_linked_file_keeps_its_other_name_intact() {
         let dir = TempDir::new().unwrap();
@@ -295,6 +302,7 @@ mod tests {
         assert_eq!(fs::read(&other).unwrap(), b"shared data");
     }
 
+    /// Verifica que se rechaza un archivo sustituido después de su comprobación.
     #[test]
     fn refuses_a_file_swapped_after_the_check() {
         let dir = TempDir::new().unwrap();
@@ -302,7 +310,7 @@ mod tests {
         fs::write(&checked, b"checked").unwrap();
         let meta = fs::symlink_metadata(&checked).unwrap();
 
-        // A different file now sits at the path that was checked.
+        // Ahora hay un archivo distinto en la ruta que se comprobó.
         let path = dir.path().join("swapped");
         fs::write(&path, b"replacement").unwrap();
 
@@ -311,6 +319,7 @@ mod tests {
         assert_eq!(fs::read(&checked).unwrap(), b"checked");
     }
 
+    /// Verifica que el borrado seguro rechaza enlaces simbólicos.
     #[test]
     fn refuses_symlinks() {
         let dir = TempDir::new().unwrap();
@@ -324,6 +333,8 @@ mod tests {
         assert_eq!(fs::read(&target).unwrap(), b"do not touch");
     }
 
+    /// Verifica que la cancelación no deja el archivo a medio retirar tras comenzar su borrado
+    /// seguro.
     #[test]
     fn cancellation_still_removes_the_file() {
         let dir = TempDir::new().unwrap();
@@ -334,6 +345,8 @@ mod tests {
         assert!(!path.exists());
     }
 
+    /// Verifica que la consulta de características del almacenamiento tolera entornos sin
+    /// información.
     #[test]
     fn storage_facts_does_not_panic() {
         let _ = storage_facts(Path::new("/"));

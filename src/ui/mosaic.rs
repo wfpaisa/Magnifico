@@ -1,6 +1,6 @@
-//! A container that packs tiles into rows, each tile as wide as its weight
-//! allows, the way CSS `flex-wrap` with growing items would. A small gap
-//! separates the rounded tiles.
+//! Un contenedor que empaqueta tarjetas en filas, cada una tan ancha como su peso
+//! permite, tal como lo haría un CSS `flex-wrap` con elementos que crecen. Un pequeño
+//! espacio separa las tarjetas redondeadas.
 
 use gtk4::glib;
 use gtk4::prelude::*;
@@ -26,12 +26,14 @@ mod imp {
         type Type = super::Mosaic;
         type ParentType = gtk4::Widget;
 
+        /// Configura la clase GTK del mosaico para instalar su comportamiento de distribución.
         fn class_init(klass: &mut Self::Class) {
             klass.set_css_name("mosaic");
         }
     }
 
     impl ObjectImpl for Mosaic {
+        /// Desvincula los controles hijos para liberar los recursos del mosaico al destruirlo.
         fn dispose(&self) {
             for (tile, _) in self.tiles.borrow_mut().drain(..) {
                 tile.unparent();
@@ -40,10 +42,13 @@ mod imp {
     }
 
     impl WidgetImpl for Mosaic {
+        /// Declara cómo depende el tamaño del mosaico de su anchura para que GTK negocie su
+        /// distribución.
         fn request_mode(&self) -> gtk4::SizeRequestMode {
             gtk4::SizeRequestMode::HeightForWidth
         }
 
+        /// Calcula el tamaño requerido por el mosaico para respetar el mínimo de sus tarjetas.
         fn measure(&self, orientation: gtk4::Orientation, for_size: i32) -> (i32, i32, i32, i32) {
             let count = self.tiles.borrow().len();
             if count == 0 {
@@ -64,6 +69,8 @@ mod imp {
             }
         }
 
+        /// Asigna posición y tamaño a las tarjetas para llenar las filas con el espacio
+        /// disponible.
         fn size_allocate(&self, width: i32, _height: i32, _baseline: i32) {
             let tiles = self.tiles.borrow();
             let weights: Vec<f64> = tiles.iter().map(|(_, w)| *w).collect();
@@ -93,19 +100,23 @@ glib::wrapper! {
 }
 
 impl Default for Mosaic {
+    /// Construye los valores iniciales de este tipo para disponer de una configuración de
+    /// referencia en la distribución de tarjetas.
     fn default() -> Self {
         Self::new()
     }
 }
 
 impl Mosaic {
+    /// Inicializa el estado y las dependencias de este componente para gestionar la
+    /// distribución de tarjetas.
     pub fn new() -> Self {
         let mosaic: Self = glib::Object::new();
         mosaic.set_overflow(gtk4::Overflow::Hidden);
         mosaic
     }
 
-    /// Replace all tiles. `weight` decides how wide each tile grows.
+    /// Sustituye las tarjetas y utiliza sus pesos para repartir el ancho del mosaico.
     pub fn set_tiles(&self, tiles: Vec<(gtk4::Widget, f64)>) {
         for (tile, _) in self.imp().tiles.borrow_mut().drain(..) {
             tile.unparent();
@@ -118,8 +129,8 @@ impl Mosaic {
     }
 }
 
-/// How many tiles go in each row for this width: at most four, rows as
-/// even as possible so no tile ends up alone and stretched.
+/// Reparte como máximo cuatro tarjetas por fila y equilibra los grupos para evitar una tarjeta
+/// aislada excesivamente ancha.
 fn row_sizes(count: usize, width: i32) -> Vec<usize> {
     let fits = (((width + GAP) / (MIN_TILE_WIDTH + GAP)).max(1)) as usize;
     let per_row = fits.min(MAX_PER_ROW);
@@ -129,7 +140,8 @@ fn row_sizes(count: usize, width: i32) -> Vec<usize> {
         .collect()
 }
 
-/// Share `width` between a row's tiles by weight, none below the minimum.
+/// Calcula las anchuras de una fila respetando sus mínimos para aprovechar todo el ancho
+/// disponible.
 fn row_widths(weights: &[f64], width: i32) -> Vec<i32> {
     let n = weights.len();
     let available = (width - GAP * (n as i32 - 1)).max(0);
@@ -164,7 +176,7 @@ fn row_widths(weights: &[f64], width: i32) -> Vec<i32> {
                 .zip(&fixed)
                 .map(|(w, f)| if *f { MIN_TILE_WIDTH } else { w })
                 .collect();
-            // Rounding leftovers go to the last tile so the row is flush.
+            // Los restos del redondeo van a la última tarjeta para que la fila quede ajustada.
             let used: i32 = widths.iter().sum();
             if let Some(last) = widths.last_mut() {
                 *last += available - used;
@@ -178,6 +190,7 @@ fn row_widths(weights: &[f64], width: i32) -> Vec<i32> {
 mod tests {
     use super::*;
 
+    /// Verifica que las filas del mosaico ocupan el ancho disponible sin vulnerar sus mínimos.
     #[test]
     fn rows_fill_the_width_and_respect_the_minimum() {
         let widths = row_widths(&[100.0, 10.0, 1.0], 900);

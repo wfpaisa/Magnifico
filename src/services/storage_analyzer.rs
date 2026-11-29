@@ -28,6 +28,7 @@ pub struct StorageNode {
 }
 
 impl StorageNode {
+    /// Proporciona el nombre legible del elemento para mostrarlo en la interfaz.
     pub fn display_name(&self) -> String {
         self.path
             .file_name()
@@ -36,10 +37,13 @@ impl StorageNode {
             .unwrap_or_else(|| self.path.display().to_string())
     }
 
+    /// Consulta el tipo de nodo para distinguir la navegación de carpetas de los archivos
+    /// individuales.
     pub fn is_directory(&self) -> bool {
         self.kind == StorageNodeKind::Directory
     }
 
+    /// Localiza un nodo por su ruta para navegar o actualizar una parte del árbol analizado.
     pub fn find(&self, path: &Path) -> Option<&StorageNode> {
         if self.path == path {
             return Some(self);
@@ -60,11 +64,13 @@ pub struct StorageAnalysis {
 }
 
 impl StorageAnalysis {
+    /// Obtiene el total de elementos del nodo para presentar el alcance de la selección.
     pub fn item_count(&self) -> usize {
         self.files_scanned + self.directories_scanned
     }
 
-    /// Also discount files omitted from the displayed tree by its size/child limits.
+    /// Descuenta eliminaciones confirmadas, incluidos archivos ocultos por los límites de
+    /// tamaño o de hijos, para mantener correctos los totales del árbol.
     pub fn apply_removed(&mut self, update: &super::removal_update::RemovalUpdate) -> bool {
         if update.removes(&self.root.path) {
             self.root.children.clear();
@@ -80,6 +86,8 @@ impl StorageAnalysis {
             .cloned()
             .collect();
         let mut changed = !visible.is_empty();
+        /// Resta tamaños y recuentos sin desbordamientos para actualizar los nodos afectados
+        /// por eliminaciones.
         fn discount(node: &mut StorageNode, path: &Path, bytes: u64) {
             if !path.starts_with(&node.path) {
                 return;
@@ -103,7 +111,10 @@ impl StorageAnalysis {
         changed
     }
 
+    /// Retira varias rutas del árbol sin contabilizar dos veces descendientes ya cubiertos.
     pub fn remove_paths(&mut self, removed: &[PathBuf]) {
+        /// Retira una ruta y ajusta sus ancestros para mantener consistentes los totales del
+        /// árbol.
         fn remove(node: &mut StorageNode, path: &Path) -> Option<StorageNode> {
             if !path.starts_with(&node.path) {
                 return None;
@@ -121,6 +132,7 @@ impl StorageAnalysis {
             Some(removed)
         }
 
+        /// Obtiene los recuentos del nodo para actualizar los resúmenes de archivos y carpetas.
         fn counts(node: &StorageNode) -> (usize, usize) {
             node.children.iter().fold(
                 match node.kind {
@@ -134,7 +146,8 @@ impl StorageAnalysis {
             )
         }
 
-        // The scan root is protected by trash validation and stays as the anchor.
+        // La raíz del análisis queda protegida por la validación de papelera y se mantiene como
+        // ancla.
         for path in removed {
             if let Some(node) = remove(&mut self.root, path) {
                 let (files, directories) = counts(&node);
@@ -153,6 +166,8 @@ pub struct StorageScanOptions {
 }
 
 impl Default for StorageScanOptions {
+    /// Construye los valores iniciales de este tipo para disponer de una configuración de
+    /// referencia en el análisis de almacenamiento.
     fn default() -> Self {
         Self {
             minimum_size: 100 * 1024 * 1024,
@@ -183,21 +198,26 @@ struct DirectoryAccumulator {
 }
 
 impl DirectoryAccumulator {
+    /// Conserva los hijos necesarios según el límite para acotar la memoria del análisis.
     fn retain_child(&mut self, child: StorageNode, limit: usize) {
         self.children.push(child);
-        // Compact in batches so wide directories use O(limit) candidate slots.
+        // Compacta por lotes para que los directorios anchos usen O(límite) huecos de candidatos.
         if self.children.len() >= limit.saturating_mul(2) {
             self.rank_children(limit);
         }
     }
 
+    /// Ordena y limita los hijos visibles sin perder los totales para mostrar los elementos más
+    /// relevantes.
     fn rank_children(&mut self, limit: usize) {
-        // Stable ordering preserves traversal order among equally sized entries.
+        // El orden estable conserva el orden de recorrido entre entradas de tamaño igual.
         self.children.sort_by_key(|child| Reverse(child.size));
         self.children.truncate(limit);
     }
 }
 
+/// Recorre el almacenamiento con límites, filtros y cancelación para construir el árbol de uso
+/// de disco.
 pub fn analyze_storage(
     root: &Path,
     options: StorageScanOptions,
@@ -333,6 +353,7 @@ pub fn analyze_storage(
     })
 }
 
+/// Obtiene el espacio asignado al archivo para reflejar su ocupación real en disco.
 fn allocated_size(metadata: &fs::Metadata) -> u64 {
     let allocated = metadata.blocks().saturating_mul(512);
     if allocated > 0 {
@@ -352,6 +373,7 @@ pub struct TrashTarget {
 }
 
 impl From<&StorageNode> for TrashTarget {
+    /// Convierte los datos de origen al tipo de destino para reutilizarlos en este flujo.
     fn from(node: &StorageNode) -> Self {
         Self {
             path: node.path.clone(),
@@ -370,11 +392,14 @@ pub struct TrashResult {
 }
 
 impl TrashResult {
+    /// Suma los bytes movidos correctamente para distinguirlos de los objetivos fallidos.
     pub fn bytes_moved(&self) -> u64 {
         self.moved.iter().map(|(_, size)| *size).sum()
     }
 }
 
+/// Revalida los objetivos y los mueve a la papelera informando del avance y de los errores
+/// individuales.
 pub fn move_to_trash_with_progress(
     scan_root: &Path,
     targets: &[TrashTarget],
@@ -407,6 +432,8 @@ pub fn move_to_trash_with_progress(
     result
 }
 
+/// Elimina rutas repetidas y descendientes de carpetas seleccionadas para no procesar el mismo
+/// contenido dos veces.
 fn normalize_targets(targets: &[TrashTarget]) -> Vec<TrashTarget> {
     let mut sorted: Vec<_> = targets.iter().collect();
     sorted.sort_by_cached_key(|target| (target.path.components().count(), target.path.as_path()));
@@ -431,6 +458,8 @@ fn normalize_targets(targets: &[TrashTarget]) -> Vec<TrashTarget> {
     normalized
 }
 
+/// Comprueba identidad y límites del objetivo para rechazar la raíz analizada y elementos
+/// sustituidos.
 fn validate_trash_target(scan_root: &Path, target: &TrashTarget) -> Result<(), String> {
     if target.path == scan_root || !target.path.starts_with(scan_root) {
         return Err("The scan root itself and paths outside it are protected".to_string());
@@ -478,7 +507,10 @@ mod tests {
     use super::*;
     use std::io::Write;
 
+    /// Prepara un árbol de ejemplo para comprobar el descuento de eliminaciones en las pruebas.
     fn removal_analysis() -> StorageAnalysis {
+        /// Construye un nodo de prueba para reproducir jerarquías de almacenamiento de forma
+        /// aislada.
         fn node(path: &str, size: u64, children: Option<Vec<StorageNode>>) -> StorageNode {
             StorageNode {
                 path: path.into(),
@@ -520,6 +552,8 @@ mod tests {
         }
     }
 
+    /// Verifica que las retiradas externas descuentan archivos ocultos sin duplicar el tamaño
+    /// de directorios.
     #[test]
     fn external_removals_discount_hidden_files_without_double_counting_directories() {
         let mut analysis = removal_analysis();
@@ -541,6 +575,7 @@ mod tests {
         assert!(!analysis.apply_removed(&super::super::removal_update::RemovalUpdate::default()));
     }
 
+    /// Verifica que retirar un archivo ajusta los tamaños y recuentos de todos sus ancestros.
     #[test]
     fn remove_file_updates_every_ancestor_and_counts() {
         let mut analysis = removal_analysis();
@@ -559,6 +594,7 @@ mod tests {
         );
     }
 
+    /// Verifica que retirar un directorio descuenta su tamaño completo y sus descendientes.
     #[test]
     fn remove_directory_uses_its_total_size_and_counts_descendants() {
         let mut analysis = removal_analysis();
@@ -576,6 +612,7 @@ mod tests {
         );
     }
 
+    /// Verifica que las rutas repetidas y anidadas solo se descuentan una vez.
     #[test]
     fn remove_nested_and_repeated_paths_only_subtracts_once() {
         for paths in [
@@ -594,6 +631,7 @@ mod tests {
         }
     }
 
+    /// Verifica que retirar rutas ausentes no altera los tamaños ni los recuentos.
     #[test]
     fn remove_missing_paths_preserves_sizes_and_counts() {
         let mut analysis = removal_analysis();
@@ -615,6 +653,7 @@ mod tests {
         );
     }
 
+    /// Verifica que los descuentos no producen desbordamientos en tamaños ni recuentos.
     #[test]
     fn removal_saturates_sizes_and_counts() {
         let mut analysis = removal_analysis();
@@ -629,6 +668,7 @@ mod tests {
         );
     }
 
+    /// Verifica que limitar los hijos visibles conserva los totales y un orden estable.
     #[test]
     fn child_limit_preserves_totals_and_stable_order() {
         let dir = tempfile::tempdir().unwrap();
@@ -661,6 +701,7 @@ mod tests {
         }
     }
 
+    /// Verifica que el análisis acumula tamaños de carpetas y aplica el umbral de archivos.
     #[test]
     fn scan_aggregates_directories_and_filters_small_files() {
         let directory = tempfile::tempdir().unwrap();
@@ -691,6 +732,7 @@ mod tests {
         assert_eq!(analysis.files_scanned, 2);
     }
 
+    /// Verifica que el análisis omite enlaces simbólicos y no duplica enlaces duros.
     #[test]
     fn scan_ignores_symlinks_and_duplicate_hard_links() {
         let directory = tempfile::tempdir().unwrap();
@@ -719,6 +761,7 @@ mod tests {
         );
     }
 
+    /// Verifica que una cancelación previa impide iniciar el recorrido.
     #[test]
     fn cancellation_stops_before_scanning() {
         let directory = tempfile::tempdir().unwrap();
@@ -728,6 +771,7 @@ mod tests {
         assert!(matches!(error, StorageAnalysisError::Cancelled));
     }
 
+    /// Verifica que el análisis no sigue enlaces simbólicos de directorios.
     #[test]
     fn scan_does_not_follow_directory_symlinks() {
         let directory = tempfile::tempdir().unwrap();
@@ -750,11 +794,13 @@ mod tests {
         assert!(analysis.root.children.is_empty());
     }
 
+    /// Verifica que un error de permisos no impide recorrer los demás objetivos.
     #[test]
     fn scan_continues_after_permission_denied() {
         use std::os::unix::fs::PermissionsExt;
 
-        // Root bypasses directory permissions, so this case needs an ordinary user.
+        // Root se salta los permisos de directorio, así que este caso necesita un usuario
+        // corriente.
         if unsafe { libc::geteuid() } == 0 {
             return;
         }
@@ -782,6 +828,8 @@ mod tests {
         assert!(!analysis.skipped.is_empty());
     }
 
+    /// Verifica que normalizar la selección elimina descendientes ya cubiertos por carpetas
+    /// seleccionadas.
     #[test]
     fn target_normalization_removes_descendants_of_selected_folders() {
         let parent = TrashTarget {
@@ -804,6 +852,8 @@ mod tests {
         assert_eq!(normalized[0].path, parent.path);
     }
 
+    /// Verifica que la normalización conserva la primera coincidencia y no confunde carpetas de
+    /// nombres parecidos.
     #[test]
     fn normalization_preserves_first_duplicate_and_similarly_named_siblings() {
         let folder = TrashTarget {
@@ -827,6 +877,7 @@ mod tests {
         assert_eq!(result.iter().map(|t| t.inode).collect::<Vec<_>>(), [1, 2]);
     }
 
+    /// Verifica que la validación impide enviar a la papelera la raíz analizada.
     #[test]
     fn trash_validation_rejects_the_scan_root() {
         let directory = tempfile::tempdir().unwrap();
@@ -843,6 +894,7 @@ mod tests {
         assert!(validate_trash_target(&root, &target).is_err());
     }
 
+    /// Verifica que se rechazan objetivos modificados desde su revisión.
     #[test]
     fn trash_validation_rejects_changed_items() {
         let directory = tempfile::tempdir().unwrap();

@@ -7,6 +7,7 @@ set -euo pipefail
 BIN_DIR="${BIN_DIR:-${HOME}/.local/bin}"
 mkdir -p "$BIN_DIR"
 
+# Descarga y prepara la herramienta indicada para disponer de los ejecutables de empaquetado AppImage.
 fetch() {
     local url="$1" dest="$2"
     echo "Downloading ${url}"

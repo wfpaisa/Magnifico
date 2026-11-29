@@ -84,6 +84,7 @@ pub struct ThemeSnapshot {
 }
 
 impl ThemeSnapshot {
+    /// Obtiene los colores del control para dibujar componentes acordes al tema activo.
     pub fn from_widget(widget: &impl IsA<gtk4::Widget>) -> Self {
         let widget = widget.as_ref();
         let style_manager = adw::StyleManager::default();
@@ -147,10 +148,10 @@ impl ThemeSnapshot {
             tooltip_fg: lookup_color(widget, "popover_fg_color", fallback_popover_fg(is_dark)),
             accent_bg,
             accent_fg: lookup_color(widget, "accent_fg_color", DEFAULT_ACCENT_FG),
-            // Custom Cairo drawings cannot inherit the CSS foreground like a
-            // symbolic GtkImage. Prefer libadwaita's live accent RGBA when the
-            // runtime provides it (1.6+), with the CSS value as a fallback for
-            // older supported runtimes.
+            // Los dibujos personalizados de Cairo no pueden heredar el primer plano
+            // de CSS como un GtkImage simbólico. Se prefiere el RGBA de acento vivo
+            // de libadwaita cuando el entorno lo ofrece (1.6+), con el valor de CSS
+            // como respaldo para entornos anteriores compatibles.
             accent_standalone: runtime_accent_color(&style_manager)
                 .unwrap_or_else(|| accent_standalone_color(&accent_bg)),
             success: lookup_color(widget, "success_bg_color", accent_bg),
@@ -190,6 +191,8 @@ impl ThemeSnapshot {
     }
 }
 
+/// Aplica la preferencia de color a libadwaita para respetar el modo claro, oscuro o
+/// automático.
 pub fn apply_color_scheme(style_manager: &adw::StyleManager, scheme: ColorScheme) {
     let color_scheme = match scheme {
         ColorScheme::System => adw::ColorScheme::Default,
@@ -200,20 +203,19 @@ pub fn apply_color_scheme(style_manager: &adw::StyleManager, scheme: ColorScheme
     style_manager.set_color_scheme(color_scheme);
 }
 
-/// GTK 4.24 passes `backdrop-filter` blur to the compositor, and only GNOME
-/// Shell 51 or newer on Wayland actually blurs it. Anywhere else the window
-/// would just turn see-through, so the blur is offered only when GTK, the
-/// session and the shell all support it. A bundled (AppImage) or newer GTK
-/// on an older shell therefore keeps the blur off. Checked once.
+/// Consulta una detección única de GTK 4.24, Wayland y GNOME Shell 51 o posteriores para
+/// ofrecer desenfoque solo donde puede funcionar.
 pub fn blur_supported() -> bool {
     static SUPPORTED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *SUPPORTED.get_or_init(detect_blur_support)
 }
 
+/// Comprueba la versión de GTK para no activar una característica que no está disponible.
 fn gtk_has_backdrop_blur(major: u32, minor: u32) -> bool {
     major > 4 || (major == 4 && minor >= 24)
 }
 
+/// Comprueba la versión de GNOME Shell para determinar si admite desenfoque de fondo.
 fn shell_has_backdrop_blur(version: &str) -> bool {
     version
         .split('.')
@@ -222,6 +224,7 @@ fn shell_has_backdrop_blur(version: &str) -> bool {
         .is_some_and(|major| major >= 51)
 }
 
+/// Combina las capacidades de GTK y del escritorio para decidir si puede aplicarse desenfoque.
 fn detect_blur_support() -> bool {
     if !gtk_has_backdrop_blur(gtk4::major_version(), gtk4::minor_version()) {
         return false;
@@ -239,7 +242,7 @@ fn detect_blur_support() -> bool {
     gnome_shell_version().is_some_and(|version| shell_has_backdrop_blur(&version))
 }
 
-/// GNOME Shell's version string (for example "51.1") from the session bus.
+/// Consulta la versión de GNOME Shell para evaluar sus capacidades visuales.
 fn gnome_shell_version() -> Option<String> {
     let proxy = gio::DBusProxy::for_bus_sync(
         gio::BusType::Session,
@@ -258,9 +261,9 @@ fn gnome_shell_version() -> Option<String> {
         .map(str::to_owned)
 }
 
-/// The whole window turns translucent and the desktop behind it is
-/// blurred: the sidebar shows it plainly, the content side through a tint
-/// that keeps text readable.
+/// Toda la ventana se vuelve translúcida y el escritorio detrás se desenfoca:
+/// la barra lateral lo muestra tal cual y el lado de contenido a través de un
+/// tinte que mantiene el texto legible.
 const BLUR_CSS: &str = "
 window.magnifico-blur,
 window.magnifico-blur.background {
@@ -273,15 +276,16 @@ window.magnifico-blur headerbar.magnifico-sidebar-header,
 window.magnifico-blur .magnifico-sidebar .navigation-sidebar {
     background: transparent;
 }
-/* One tint for the whole content side. The header, pages and status bar
-   sit inside it, so they stay clear instead of stacking the tint. */
+/* Un tinte para todo el lado de contenido. La cabecera, las páginas y la
+   barra de estado están dentro de él, así que permanecen nítidas en lugar de
+   apilar el tinte. */
 window.magnifico-blur .magnifico-content.magnifico-view {
     background-color: rgba(20, 20, 20, 0.6);
 }
 window.magnifico-blur.magnifico-light .magnifico-content.magnifico-view {
     background-color: rgba(250, 250, 251, 0.92);
 }
-/* A light sidebar over a dark desktop would hide its dark icons. */
+/* Una barra lateral clara sobre un escritorio oscuro ocultaría sus iconos oscuros. */
 window.magnifico-blur.magnifico-light .magnifico-sidebar,
 window.magnifico-blur.magnifico-light headerbar.magnifico-sidebar-header {
     background-color: rgba(236, 236, 240, 0.72);
@@ -292,8 +296,7 @@ window.magnifico-blur .magnifico-content .magnifico-view {
 }
 ";
 
-/// Register the blur styles once at start-up. They only take effect on a
-/// window with the `magnifico-blur` class.
+/// Registra los estilos de desenfoque para usarlos cuando el entorno sea compatible.
 pub fn install_blur_css(display: &gdk::Display) {
     if !blur_supported() {
         return;
@@ -308,9 +311,10 @@ pub fn install_blur_css(display: &gdk::Display) {
     );
 }
 
-/// libadwaita's light palette. A user stylesheet (~/.config/gtk-4.0/gtk.css)
-/// that hard-codes dark colours would otherwise leave white text on the
-/// light theme, so these are re-applied above it while the app is light.
+/// Paleta clara de libadwaita. Una hoja de estilos de usuario
+/// (~/.config/gtk-4.0/gtk.css) que fije colores oscuros dejaría texto blanco
+/// sobre el tema claro, así que estos colores se reaplican por encima mientras
+/// la aplicación está en modo claro.
 const LIGHT_PALETTE: &[(&str, &str)] = &[
     ("window-bg-color", "#fafafb"),
     ("window-fg-color", "rgba(0, 0, 6, 0.8)"),
@@ -354,6 +358,7 @@ const LIGHT_PALETTE: &[(&str, &str)] = &[
     ("error-color", "#c30000"),
 ];
 
+/// Construye la paleta del modo claro para mantener legibles las superficies de la aplicación.
 fn light_palette_css() -> String {
     let mut css = String::from(":root {\n");
     for (name, value) in LIGHT_PALETTE {
@@ -366,8 +371,9 @@ fn light_palette_css() -> String {
             name.replace('-', "_")
         ));
     }
-    // A user stylesheet may paint every boxed list for a dark desktop; keep
-    // the light theme's cards white. This provider sits above user styles.
+    // Una hoja de estilos de usuario puede pintar todas las listas enmarcadas
+    // para un escritorio oscuro; se mantienen blancas las tarjetas del tema
+    // claro. Este proveedor se sitúa por encima de los estilos de usuario.
     css.push_str(
         ".pc-settings list.boxed-list { background-color: #FFFFFF; }\n\
          .pc-settings list.boxed-list > row { border-color: #E6E3DF; }\n",
@@ -380,7 +386,7 @@ thread_local! {
         const { std::cell::RefCell::new(None) };
 }
 
-/// Keep the light palette above user stylesheets only while the app is light.
+/// Actualiza el proveedor de colores claros para reflejar las preferencias vigentes.
 pub fn sync_light_palette() {
     let Some(display) = gdk::Display::default() else {
         return;
@@ -409,7 +415,8 @@ pub fn sync_light_palette() {
     });
 }
 
-/// Turn the blur on or off for one window.
+/// Aplica o retira los estilos de desenfoque según la preferencia y la compatibilidad del
+/// entorno.
 pub fn apply_blur(window: &impl IsA<gtk4::Widget>, enabled: bool) {
     set_class(
         window.as_ref(),
@@ -418,6 +425,8 @@ pub fn apply_blur(window: &impl IsA<gtk4::Widget>, enabled: bool) {
     );
 }
 
+/// Actualiza las clases de apariencia de una ventana para reflejar el tema durante la
+/// ejecución.
 pub fn sync_runtime_classes(widget: &impl IsA<gtk4::Widget>) {
     let widget = widget.as_ref();
     let style_manager = adw::StyleManager::default();
@@ -436,6 +445,7 @@ pub fn sync_runtime_classes(widget: &impl IsA<gtk4::Widget>) {
     );
 }
 
+/// Obtiene la duración de las transiciones para respetar la configuración de animaciones.
 pub fn transition_duration(widget: &impl IsA<gtk4::Widget>, default_ms: u32) -> u32 {
     if adw::is_animations_enabled(widget) {
         default_ms
@@ -444,6 +454,7 @@ pub fn transition_duration(widget: &impl IsA<gtk4::Widget>, default_ms: u32) -> 
     }
 }
 
+/// Convierte un color GTK al formato de Cairo para compartir la paleta en los dibujos.
 pub fn rgba_to_cairo(color: &gdk::RGBA) -> (f64, f64, f64, f64) {
     (
         color.red() as f64,
@@ -453,12 +464,8 @@ pub fn rgba_to_cairo(color: &gdk::RGBA) -> (f64, f64, f64, f64) {
     )
 }
 
-/// Looks up a named color from the widget's style context.
-///
-/// **Deprecated API:** `gtk_style_context_lookup_color` was deprecated in GTK 4.10.
-/// There is no direct GTK4 replacement for querying arbitrary named CSS colors from a widget.
-/// `Widget::color()` only returns the foreground color. Until an equivalent replacement
-/// is available in the Rust bindings, this function is retained with the deprecation allowed.
+/// Busca un color CSS del control con un respaldo; conserva la API obsoleta de GTK porque el
+/// color de primer plano no sustituye la consulta de colores arbitrarios.
 #[allow(deprecated)]
 fn lookup_color(widget: &gtk4::Widget, name: &str, fallback: gdk::RGBA) -> gdk::RGBA {
     widget
@@ -467,20 +474,24 @@ fn lookup_color(widget: &gtk4::Widget, name: &str, fallback: gdk::RGBA) -> gdk::
         .unwrap_or(fallback)
 }
 
+/// Ajusta la transparencia del color para reutilizarlo en capas e indicadores.
 fn with_alpha(color: &gdk::RGBA, alpha: f32) -> gdk::RGBA {
     color.with_alpha(alpha)
 }
 
+/// Resuelve el color de acento activo para mantener coherentes los controles personalizados.
 fn runtime_accent_color(style_manager: &adw::StyleManager) -> Option<gdk::RGBA> {
     style_manager
         .find_property("accent-color-rgba")
         .map(|_| style_manager.property::<gdk::RGBA>("accent-color-rgba"))
 }
 
+/// Obtiene un acento legible para elementos que necesitan destacar sobre su superficie.
 fn accent_standalone_color(color: &gdk::RGBA) -> gdk::RGBA {
     *color
 }
 
+/// Activa o elimina una clase CSS para sincronizar el aspecto del control con su estado.
 fn set_class(widget: &gtk4::Widget, css_class: &str, enabled: bool) {
     if enabled {
         widget.add_css_class(css_class);
@@ -489,6 +500,8 @@ fn set_class(widget: &gtk4::Widget, css_class: &str, enabled: bool) {
     }
 }
 
+/// Proporciona el color de fondo de la ventana según el modo claro u oscuro para dibujar aunque
+/// el tema no lo defina.
 const fn fallback_window_bg(is_dark: bool) -> gdk::RGBA {
     if is_dark {
         DARK_WINDOW_BG
@@ -497,6 +510,8 @@ const fn fallback_window_bg(is_dark: bool) -> gdk::RGBA {
     }
 }
 
+/// Proporciona el color de texto de la ventana según el modo claro u oscuro para dibujar aunque
+/// el tema no lo defina.
 const fn fallback_window_fg(is_dark: bool) -> gdk::RGBA {
     if is_dark {
         DARK_WINDOW_FG
@@ -505,6 +520,8 @@ const fn fallback_window_fg(is_dark: bool) -> gdk::RGBA {
     }
 }
 
+/// Proporciona el color de fondo de la vista según el modo claro u oscuro para dibujar aunque
+/// el tema no lo defina.
 const fn fallback_view_bg(is_dark: bool) -> gdk::RGBA {
     if is_dark {
         DARK_VIEW_BG
@@ -513,10 +530,14 @@ const fn fallback_view_bg(is_dark: bool) -> gdk::RGBA {
     }
 }
 
+/// Proporciona el color de texto de la vista según el modo claro u oscuro para dibujar aunque
+/// el tema no lo defina.
 const fn fallback_view_fg(is_dark: bool) -> gdk::RGBA {
     fallback_window_fg(is_dark)
 }
 
+/// Proporciona el color de fondo de la cabecera según el modo claro u oscuro para dibujar
+/// aunque el tema no lo defina.
 const fn fallback_headerbar_bg(is_dark: bool) -> gdk::RGBA {
     if is_dark {
         DARK_HEADERBAR_BG
@@ -525,10 +546,14 @@ const fn fallback_headerbar_bg(is_dark: bool) -> gdk::RGBA {
     }
 }
 
+/// Proporciona el color de texto de la cabecera según el modo claro u oscuro para dibujar
+/// aunque el tema no lo defina.
 const fn fallback_headerbar_fg(is_dark: bool) -> gdk::RGBA {
     fallback_window_fg(is_dark)
 }
 
+/// Proporciona el color de fondo de la barra lateral según el modo claro u oscuro para dibujar
+/// aunque el tema no lo defina.
 const fn fallback_sidebar_bg(is_dark: bool) -> gdk::RGBA {
     if is_dark {
         DARK_SIDEBAR_BG
@@ -537,10 +562,14 @@ const fn fallback_sidebar_bg(is_dark: bool) -> gdk::RGBA {
     }
 }
 
+/// Proporciona el color de texto de la barra lateral según el modo claro u oscuro para dibujar
+/// aunque el tema no lo defina.
 const fn fallback_sidebar_fg(is_dark: bool) -> gdk::RGBA {
     fallback_window_fg(is_dark)
 }
 
+/// Proporciona el color de fondo de la barra lateral secundaria según el modo claro u oscuro
+/// para dibujar aunque el tema no lo defina.
 const fn fallback_secondary_sidebar_bg(is_dark: bool) -> gdk::RGBA {
     if is_dark {
         DARK_SECONDARY_SIDEBAR_BG
@@ -549,10 +578,14 @@ const fn fallback_secondary_sidebar_bg(is_dark: bool) -> gdk::RGBA {
     }
 }
 
+/// Proporciona el color de texto de la barra lateral secundaria según el modo claro u oscuro
+/// para dibujar aunque el tema no lo defina.
 const fn fallback_secondary_sidebar_fg(is_dark: bool) -> gdk::RGBA {
     fallback_window_fg(is_dark)
 }
 
+/// Proporciona el color de fondo de las tarjetas según el modo claro u oscuro para dibujar
+/// aunque el tema no lo defina.
 const fn fallback_card_bg(is_dark: bool) -> gdk::RGBA {
     if is_dark {
         DARK_CARD_BG
@@ -561,10 +594,14 @@ const fn fallback_card_bg(is_dark: bool) -> gdk::RGBA {
     }
 }
 
+/// Proporciona el color de texto de las tarjetas según el modo claro u oscuro para dibujar
+/// aunque el tema no lo defina.
 const fn fallback_card_fg(is_dark: bool) -> gdk::RGBA {
     fallback_window_fg(is_dark)
 }
 
+/// Proporciona el color de fondo de los diálogos según el modo claro u oscuro para dibujar
+/// aunque el tema no lo defina.
 const fn fallback_dialog_bg(is_dark: bool) -> gdk::RGBA {
     if is_dark {
         DARK_DIALOG_BG
@@ -573,10 +610,14 @@ const fn fallback_dialog_bg(is_dark: bool) -> gdk::RGBA {
     }
 }
 
+/// Proporciona el color de texto de los diálogos según el modo claro u oscuro para dibujar
+/// aunque el tema no lo defina.
 const fn fallback_dialog_fg(is_dark: bool) -> gdk::RGBA {
     fallback_window_fg(is_dark)
 }
 
+/// Proporciona el color de fondo de los elementos emergentes según el modo claro u oscuro para
+/// dibujar aunque el tema no lo defina.
 const fn fallback_popover_bg(is_dark: bool) -> gdk::RGBA {
     if is_dark {
         DARK_POPOVER_BG
@@ -585,6 +626,8 @@ const fn fallback_popover_bg(is_dark: bool) -> gdk::RGBA {
     }
 }
 
+/// Proporciona el color de texto de los elementos emergentes según el modo claro u oscuro para
+/// dibujar aunque el tema no lo defina.
 const fn fallback_popover_fg(is_dark: bool) -> gdk::RGBA {
     fallback_window_fg(is_dark)
 }
@@ -593,6 +636,7 @@ const fn fallback_popover_fg(is_dark: bool) -> gdk::RGBA {
 mod tests {
     use super::*;
 
+    /// Verifica que el desenfoque exige una versión de GTK compatible.
     #[test]
     fn blur_needs_gtk_4_24_or_newer() {
         assert!(!gtk_has_backdrop_blur(4, 20));
@@ -600,6 +644,7 @@ mod tests {
         assert!(gtk_has_backdrop_blur(5, 0));
     }
 
+    /// Verifica que el desenfoque exige una versión de GNOME Shell compatible.
     #[test]
     fn blur_needs_gnome_shell_51_or_newer() {
         assert!(!shell_has_backdrop_blur("50.2"));

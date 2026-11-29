@@ -1,6 +1,6 @@
-//! Turn rules and detectors into the cleanup screen's plan: one item per
-//! rule, project build folder, game or model, each sized separately so the
-//! user can tick them one by one.
+//! Convierte reglas y detectores en el plan de la pantalla de limpieza: un elemento por
+//! regla, carpeta de compilación de proyecto, juego o modelo, cada uno medido por separado
+//! para que el usuario pueda marcarlos uno a uno.
 
 use super::big_items::{find_ai_models, find_games};
 use super::projects::find_projects;
@@ -14,19 +14,19 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
-/// Everything the plan scan needs, taken from storage on the UI thread.
+/// Todo lo que necesita el análisis del plan, tomado del almacenamiento en el hilo de la UI.
 pub struct PlanInputs {
     pub system_rules: Vec<SystemRule>,
     pub app_rules: Vec<AppRule>,
     pub browser_rules: Vec<BrowserRule>,
     pub custom_rules: Vec<CustomRule>,
     pub scan_logs: bool,
-    /// Folders searched for projects; `None` turns the project scan off.
+    /// Carpetas donde se buscan proyectos; `None` desactiva el análisis de proyectos.
     pub project_folders: Option<Vec<PathBuf>>,
     pub pin_recent_days: u32,
 }
 
-/// Folder names that belong to Python or JavaScript tooling.
+/// Nombres de carpeta que pertenecen al ecosistema de Python o JavaScript.
 const PYTHON_NODE: &[&str] = &[
     "node_modules",
     ".next",
@@ -44,10 +44,12 @@ const PYTHON_NODE: &[&str] = &[
     ".ruff_cache",
 ];
 
+/// Reúne y agrupa los candidatos revisables para construir el plan de limpieza que verá el
+/// usuario.
 pub fn build_cleanup_plan(scanner: &Scanner, inputs: &PlanInputs) -> (CleanupPlan, bool) {
     let home = dirs::home_dir().unwrap_or_else(|| PathBuf::from("/nonexistent"));
-    // Specific finds come first so a path also covered by a broad rule is
-    // counted where it makes most sense.
+    // Los hallazgos específicos van primero para que una ruta también cubierta
+    // por una regla amplia se contabilice donde más sentido tiene.
     let mut groups: Vec<PlanGroup> = Vec::new();
 
     if let Some(folders) = &inputs.project_folders {
@@ -58,7 +60,7 @@ pub fn build_cleanup_plan(scanner: &Scanner, inputs: &PlanInputs) -> (CleanupPla
         .into_par_iter()
         .map(|(_, item)| {
             let detail = display_path(&item.paths[0], &home);
-            // The shader cache has a fixed English name; games keep theirs.
+            // La cache de shaders tiene un nombre fijo en inglés; los juegos conservan el suyo.
             let fixed_name = item.paths[0].ends_with("shadercache");
             let plan_item = PlanItem::new(item.label, detail, scanner.scan_paths(&item.paths));
             if fixed_name {
@@ -180,6 +182,8 @@ pub fn build_cleanup_plan(scanner: &Scanner, inputs: &PlanInputs) -> (CleanupPla
     (CleanupPlan::new(groups), cancelled)
 }
 
+/// Convierte los artefactos de proyectos en grupos del plan para presentarlos junto al resto de
+/// objetivos.
 fn project_groups(scanner: &Scanner, folders: &[PathBuf], pin_days: u32) -> Vec<PlanGroup> {
     let busy = super::open_files::working_paths();
     let projects = find_projects(
@@ -241,15 +245,16 @@ fn project_groups(scanner: &Scanner, folders: &[PathBuf], pin_days: u32) -> Vec<
     .collect()
 }
 
-/// A path found by two items stays with the first one, so sizes add up.
+/// Elimina objetivos repetidos para no ofrecer ni contabilizar el mismo contenido más de una
+/// vez.
 fn dedupe(groups: &mut [PlanGroup]) {
     let mut seen: HashSet<PathBuf> = HashSet::new();
     for group in groups.iter_mut() {
         for item in &mut group.items {
             let old = std::mem::take(&mut item.result);
             let mut fresh = ScanResult::new();
-            // Paths another item already took: a whole folder holding one
-            // is no longer whole for this item.
+            // Rutas que otro elemento ya tomó: una carpeta entera que contiene
+            // una ya no lo está para este elemento.
             let mut taken: Vec<PathBuf> = Vec::new();
             for file in old.files {
                 if seen.insert(file.path.clone()) {
@@ -286,15 +291,15 @@ fn dedupe(groups: &mut [PlanGroup]) {
     }
 }
 
+/// Extrae el nombre de una ruta para identificar el elemento sin mostrar su ubicación completa.
 fn file_name(path: &Path) -> String {
     path.file_name()
         .map(|name| name.to_string_lossy().into_owned())
         .unwrap_or_default()
 }
 
-/// `~/code/app` instead of `/home/name/code/app`.
-/// Tag items that live on another disk than `home` with that disk's mount
-/// point, so the screen does not count them as space freed on the home disk.
+/// Marca los elementos ubicados en otros discos para no atribuir su espacio al volumen
+/// personal.
 fn mark_other_disks(groups: &mut [PlanGroup], home: &Path) {
     use std::collections::HashMap;
     use std::os::unix::fs::MetadataExt;
@@ -324,7 +329,7 @@ fn mark_other_disks(groups: &mut [PlanGroup], home: &Path) {
     }
 }
 
-/// The highest folder above `path` still on device `dev`: its mount point.
+/// Busca el montaje que contiene la ruta para asociar los bytes al disco correcto.
 fn mount_point(path: &Path, dev: u64) -> PathBuf {
     use std::os::unix::fs::MetadataExt;
     let mut mount = path.to_path_buf();
@@ -337,6 +342,7 @@ fn mount_point(path: &Path, dev: u64) -> PathBuf {
     mount
 }
 
+/// Simplifica la ruta mostrada para que el usuario reconozca el objetivo del plan.
 fn display_path(path: &Path, home: &Path) -> String {
     match path.strip_prefix(home) {
         Ok(rest) => format!("~/{}", rest.display()),
@@ -348,6 +354,7 @@ fn display_path(path: &Path, home: &Path) -> String {
 mod disk_tests {
     use std::os::unix::fs::MetadataExt;
 
+    /// Verifica que las rutas se asocian al punto de montaje que las contiene.
     #[test]
     fn finds_the_mount_point_of_a_path() {
         let dev = std::fs::metadata("/proc/self").unwrap().dev();

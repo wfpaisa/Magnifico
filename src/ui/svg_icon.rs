@@ -1,13 +1,13 @@
-//! Paintable that draws an SVG source in the color GTK asks for.
+//! Paintable que dibuja una fuente SVG en el color que GTK le pide.
 //!
-//! GTK's symbolic icons are recolored by filling every shape, which turns
-//! line icons (stroke="currentColor", fill="none") into solid blobs. This
-//! paintable implements `GtkSymbolicPaintable` instead: GTK hands it the
-//! widget's foreground color, `currentColor` is replaced by that color and the
-//! SVG is rasterized at the requested size. Used in a `gtk::Image` or an
-//! `adw::StatusPage`, it follows light/dark themes, the selected-row color
-//! and dimmed styles exactly like a theme icon, while keeping line icons as
-//! lines.
+//! Los iconos simbólicos de GTK se recolorean rellenando todas las figuras, lo que
+//! convierte los iconos de línea (stroke="currentColor", fill="none") en manchas
+//! sólidas. Este paintable implementa `GtkSymbolicPaintable` en su lugar: GTK le
+//! entrega el color de primer plano del widget, `currentColor` se sustituye por ese
+//! color y el SVG se rasteriza en el tamaño solicitado. Usado en un `gtk::Image` o en
+//! un `adw::StatusPage`, sigue los temas claro/oscuro, el color de la fila
+//! seleccionada y los estilos atenuados exactamente como un icono del tema, a la vez
+//! que mantiene los iconos de línea como líneas.
 
 use gtk4::prelude::*;
 use gtk4::subclass::prelude::*;
@@ -16,7 +16,7 @@ use std::cell::{Cell, RefCell};
 
 include!(concat!(env!("OUT_DIR"), "/embedded_icons.rs"));
 
-/// Rasterize at this multiple of the drawn size so HiDPI screens stay sharp.
+/// Rasteriza en este múltiplo del tamaño dibujado para que las pantallas HiDPI se mantengan nítidas.
 const OVERSAMPLE: f64 = 2.0;
 
 mod imp {
@@ -25,7 +25,7 @@ mod imp {
     #[derive(Default)]
     pub struct SvgIcon {
         pub source: Cell<&'static str>,
-        /// Last rendered texture and the (color, pixel size) it was made for.
+        /// Última textura renderizada y el (color, tamaño en píxeles) para el que se creó.
         pub cache: RefCell<Option<(String, i32, gdk::Texture)>>,
     }
 
@@ -39,13 +39,15 @@ mod imp {
     impl ObjectImpl for SvgIcon {}
 
     impl PaintableImpl for SvgIcon {
+        /// Dibuja el icono en la instantánea GTK para integrarlo en el renderizado del control.
         fn snapshot(&self, snapshot: &gdk::Snapshot, width: f64, height: f64) {
-            // Without a color from GTK, draw in plain black like a theme icon.
+            // Sin un color de GTK, dibuja en negro plano como un icono del tema.
             self.draw(snapshot, width, height, &gdk::RGBA::BLACK);
         }
     }
 
     impl SymbolicPaintableImpl for SvgIcon {
+        /// Dibuja el SVG con la paleta simbólica para adaptarlo al tema activo.
         fn snapshot_symbolic(
             &self,
             snapshot: &gdk::Snapshot,
@@ -59,6 +61,7 @@ mod imp {
     }
 
     impl SvgIcon {
+        /// Renderiza el recurso SVG para representar el icono con su tamaño y colores actuales.
         fn draw(&self, snapshot: &gdk::Snapshot, width: f64, height: f64, color: &gdk::RGBA) {
             let side = width.min(height);
             if side <= 0.0 {
@@ -100,7 +103,7 @@ mod imp {
                 .expect("GTK paints with a GtkSnapshot");
             let x = ((width - side) / 2.0) as f32;
             let y = ((height - side) / 2.0) as f32;
-            // Keep the color's transparency (dimmed or insensitive widgets).
+            // Conserva la transparencia del color (widgets atenuados o insensibles).
             snapshot.push_opacity(f64::from(color.alpha()));
             snapshot.append_texture(
                 &texture,
@@ -117,13 +120,15 @@ glib::wrapper! {
 }
 
 impl SvgIcon {
+    /// Inicializa el estado y las dependencias de este componente para gestionar los iconos
+    /// SVG.
     pub fn new(source: &'static str) -> Self {
         let icon: Self = glib::Object::new();
         icon.imp().source.set(source);
         icon
     }
 
-    /// Paintable for `sidebar/<name>` or `ui/<name>`; bare names use the sidebar.
+    /// Crea un icono por su nombre integrado para reutilizar los recursos de la aplicación.
     pub fn named(name: &str) -> Option<Self> {
         embedded_svg(name)
             .or_else(|| embedded_svg(&format!("sidebar/{name}")))
@@ -131,11 +136,13 @@ impl SvgIcon {
     }
 }
 
+/// Resuelve un SVG integrado como objeto dibujable para usarlo sin depender del tema del
+/// sistema.
 fn embedded_paintable(icon: &str) -> Option<SvgIcon> {
     embedded_svg(icon).map(SvgIcon::new)
 }
 
-/// Image for a theme icon name or a `sidebar/<name>` / `ui/<name>` icon.
+/// Construye una imagen del icono para incorporarla a botones y filas.
 pub fn icon_image(icon: &str) -> gtk4::Image {
     match embedded_paintable(icon) {
         Some(paintable) => gtk4::Image::from_paintable(Some(&paintable)),
@@ -143,7 +150,7 @@ pub fn icon_image(icon: &str) -> gtk4::Image {
     }
 }
 
-/// Set a status page icon from a theme icon name or a `sidebar/<name>` / `ui/<name>` icon.
+/// Asigna un icono de estado para representar visualmente el resultado de una comprobación.
 pub fn set_status_icon(status: &libadwaita::StatusPage, icon: &str) {
     match embedded_paintable(icon) {
         Some(paintable) => status.set_paintable(Some(&paintable)),
@@ -151,7 +158,8 @@ pub fn set_status_icon(status: &libadwaita::StatusPage, icon: &str) {
     }
 }
 
-/// Set the root `<svg>` width and height so it rasterizes sharply at `pixels`.
+/// Cambia solo el tamaño del elemento raíz del SVG para conservar las dimensiones de sus
+/// figuras internas.
 fn sized_svg(source: &str, pixels: i32) -> String {
     let Some(start) = source.find("<svg") else {
         return source.to_string();
@@ -162,7 +170,7 @@ fn sized_svg(source: &str, pixels: i32) -> String {
     let tag = &source[start..start + len];
     let mut cleaned = String::new();
     let mut rest = tag;
-    // Drop existing width/height attributes, keep everything else.
+    // Descarta los atributos width/height existentes y conserva todo lo demás.
     while let Some(pos) = find_attr(rest) {
         cleaned.push_str(&rest[..pos]);
         let after = &rest[pos..];
@@ -183,7 +191,8 @@ fn sized_svg(source: &str, pixels: i32) -> String {
     )
 }
 
-/// Byte offset of a ` width=` or ` height=` attribute (with its leading space).
+/// Localiza un atributo del elemento raíz para actualizar las dimensiones del SVG sin alterar
+/// otros nodos.
 fn find_attr(tag: &str) -> Option<usize> {
     [
         " width=",
@@ -202,6 +211,7 @@ fn find_attr(tag: &str) -> Option<usize> {
 mod tests {
     use super::sized_svg;
 
+    /// Verifica que cambiar el tamaño del SVG solo modifica su elemento raíz.
     #[test]
     fn replaces_root_size_only() {
         let svg = r#"<svg xmlns="x" viewBox="0 0 24 24" width="20" height="20"><rect width="5" height="5"/></svg>"#;
@@ -211,6 +221,7 @@ mod tests {
         );
     }
 
+    /// Verifica que se añaden dimensiones al SVG cuando no están declaradas.
     #[test]
     fn adds_size_when_missing() {
         let svg = r#"<svg viewBox="0 0 24 24"><path/></svg>"#;

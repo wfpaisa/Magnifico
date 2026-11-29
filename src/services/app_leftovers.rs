@@ -1,4 +1,5 @@
-//! Conservative, per-application discovery of data left in the home directory.
+//! Descubrimiento conservador, por aplicación, de los datos que quedan en el directorio
+//! personal.
 use super::open_files::busy_paths;
 use super::storage_analyzer::{StorageNodeKind, TrashResult, TrashTarget};
 use rayon::prelude::*;
@@ -39,12 +40,15 @@ pub struct AppLeftover {
     pub locations: Vec<Location>,
 }
 impl AppLeftover {
+    /// Suma las ubicaciones del resto de aplicación para mostrar el espacio que ocupa.
     pub fn size(&self) -> u64 {
         self.locations.iter().map(|l| l.target.size).sum()
     }
+    /// Obtiene la evidencia de uso disponible para ayudar a revisar la antigüedad de los datos.
     pub fn last_use(&self) -> Option<SystemTime> {
         self.locations.iter().filter_map(|l| l.modified).max()
     }
+    /// Calcula los meses sin uso para contextualizar la propuesta de limpieza de restos.
     pub fn unused_months(&self) -> Option<u64> {
         let months = SystemTime::now()
             .duration_since(self.last_use()?)
@@ -53,11 +57,15 @@ impl AppLeftover {
             / (30 * 86400);
         (months >= 6).then_some(months)
     }
+    /// Comprueba la clasificación del resto para impedir seleccionar datos que deben
+    /// conservarse.
     pub fn selectable(&self) -> bool {
         self.status == Status::NotInstalled
             && !self.locations.is_empty()
             && self.locations.iter().all(|l| l.complete)
     }
+    /// Decide si hay evidencia suficiente para seleccionar el resto inicialmente sin incluir
+    /// casos inciertos.
     pub fn preselected(&self) -> bool {
         self.selectable() && self.confidence == Confidence::High
     }
@@ -72,6 +80,7 @@ struct DesktopApp {
     icon: String,
     flatpak: String,
 }
+/// Decodifica los valores del archivo desktop para interpretar correctamente sus campos.
 fn desktop_unescape(value: &str) -> String {
     value
         .replace("\\s", " ")
@@ -80,6 +89,7 @@ fn desktop_unescape(value: &str) -> String {
         .replace("\\r", "\r")
         .replace("\\\\", "\\")
 }
+/// Lee los campos de la sección de aplicación para identificar lanzadores y sus comandos.
 fn parse_desktop(id: &str, text: &str) -> Option<DesktopApp> {
     let mut app = DesktopApp {
         id: id.trim_end_matches(".desktop").into(),
@@ -102,7 +112,8 @@ fn parse_desktop(id: &str, text: &str) -> Option<DesktopApp> {
         match key {
             "Name" => app.name = value,
             "Exec" => {
-                // Skip env assignments and field codes; wrappers are not application identities.
+                // Omite asignaciones de entorno y códigos de campo; los envoltorios no son la
+                // identidad de la aplicación.
                 let words = glib::shell_parse_argv(&value).unwrap_or_default();
                 app.exec = words
                     .iter()
@@ -129,6 +140,7 @@ fn parse_desktop(id: &str, text: &str) -> Option<DesktopApp> {
     (!app.name.is_empty() && !hidden).then_some(app)
 }
 
+/// Normaliza identificadores para comparar aplicaciones y carpetas con formatos distintos.
 pub fn normalize(name: &str) -> String {
     let mut lower = name.trim().trim_start_matches('.').to_lowercase();
     lower = lower.trim_end_matches(".desktop").to_string();
@@ -184,6 +196,8 @@ pub fn normalize(name: &str) -> String {
     let key: String = segment.chars().filter(|c| c.is_alphanumeric()).collect();
     alias(&key).unwrap_or(&key).to_string()
 }
+/// Genera una forma alternativa del identificador para relacionar nombres de aplicación y
+/// directorios.
 fn alias(key: &str) -> Option<&'static str> {
     Some(match key {
         "code"
@@ -205,6 +219,8 @@ fn alias(key: &str) -> Option<&'static str> {
     })
 }
 
+/// Reconoce nombres demasiado generales para no atribuir carpetas compartidas a una sola
+/// aplicación.
 fn generic(key: &str) -> bool {
     matches!(
         key,
@@ -262,6 +278,7 @@ fn generic(key: &str) -> bool {
             | "vscodeextensions"
     ) || key.starts_with("jetbrains")
 }
+/// Extrae el identificador Flatpak para asociar datos persistentes a su aplicación.
 fn flatpak_id(name: &str) -> bool {
     name.split('.').count() >= 3
         && name.split('.').all(|p| {
@@ -271,7 +288,8 @@ fn flatpak_id(name: &str) -> bool {
         })
 }
 
-/// Accept only direct candidate children; reject shared infrastructure before traversal.
+/// Solo admite candidatos hijos directos y rechaza infraestructura compartida antes del
+/// recorrido para no tratarla como restos de una aplicación.
 pub fn protected(home: &Path, path: &Path) -> bool {
     let Ok(relative) = path.strip_prefix(home) else {
         return true;
@@ -363,6 +381,7 @@ pub fn protected(home: &Path, path: &Path) -> bool {
         || n == crate::APP_ID.to_lowercase()
 }
 
+/// Interpreta una línea del historial para obtener evidencia de retirada o reinstalación.
 fn history_line(line: &str, removed: &mut HashMap<String, String>) {
     let Some((stamp, event)) = line.split_once("] [ALPM] ") else {
         return;
@@ -396,10 +415,8 @@ struct InstalledIndex {
     removed: HashMap<String, String>,
 }
 impl InstalledIndex {
-    /// Folders like `codex-runtimes` or `claude-cli-nodejs` belong to an
-    /// installed `codex` or `claude`. Short names are skipped so `go` or `qt`
-    /// do not claim everything; a wrong match only hides a folder, which is
-    /// the safe direction.
+    /// Comprueba prefijos de identificadores para asociar ubicaciones sin aceptar coincidencias
+    /// ajenas.
     fn prefix_match(&self, key: &str) -> bool {
         const MIN: usize = 4;
         key.len() >= MIN
@@ -408,11 +425,14 @@ impl InstalledIndex {
                     && (key.starts_with(installed.as_str()) || installed.starts_with(key))
             })
     }
+    /// Añade evidencia al inventario para reunir las identidades conocidas de aplicaciones.
     fn add(&mut self, name: &str) {
         if !name.is_empty() {
             self.keys.insert(normalize(name));
         }
     }
+    /// Carga la evidencia de aplicaciones instaladas y retiradas para clasificar sus
+    /// ubicaciones de datos.
     fn load(home: &Path, cancel: &AtomicBool) -> Self {
         let mut index = Self::default();
         let mut roots: Vec<PathBuf> = std::env::split_paths(
@@ -449,7 +469,7 @@ impl InstalledIndex {
                 }
                 let entry = match entry {
                     Ok(entry) => entry,
-                    // One unreadable entry only hides that app, not the rest.
+                    // Una entrada ilegible solo oculta esa aplicación, no el resto.
                     Err(_) => continue,
                 };
                 if cancel.load(Ordering::Relaxed) {
@@ -555,8 +575,8 @@ impl InstalledIndex {
                 }
             }
         }
-        // The desktop session's PATH often misses per-user tool managers, so
-        // also look where they install command-line apps.
+        // El PATH de la sesión de escritorio suele omitir los gestores de herramientas por
+        // usuario, así que también mira dónde instalan sus aplicaciones de línea de órdenes.
         let mut bin_dirs: Vec<PathBuf> = std::env::var_os("PATH")
             .map(|paths| std::env::split_paths(&paths).collect())
             .unwrap_or_default();
@@ -587,7 +607,7 @@ impl InstalledIndex {
                 }
             }
         }
-        // Apps installed under /opt keep their folder name.
+        // Las aplicaciones instaladas en /opt conservan el nombre de su carpeta.
         for entry in fs::read_dir("/opt").into_iter().flatten().flatten() {
             index.add(&entry.file_name().to_string_lossy());
         }
@@ -600,7 +620,7 @@ impl InstalledIndex {
                         if cancel.load(Ordering::Relaxed) {
                             return index;
                         }
-                        // Follow symlinks: npm and tool managers link their commands.
+                        // Sigue enlaces simbólicos: npm y los gestores de herramientas enlazan sus comandos.
                         if fs::metadata(entry.path())
                             .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
                         {
@@ -611,7 +631,8 @@ impl InstalledIndex {
             }
         }
         if let Ok(log) = fs::File::open("/var/log/pacman.log") {
-            // Skip oversized history entirely: truncation could miss a later reinstall.
+            // Descarta por completo un historial demasiado grande: truncarlo podría
+            // perder una reinstalación posterior.
             if log.metadata().is_ok_and(|m| m.len() > 128 * 1024 * 1024) {
                 return index;
             }
@@ -624,6 +645,8 @@ impl InstalledIndex {
         }
         index
     }
+    /// Clasifica una ubicación según la evidencia disponible para distinguir restos, datos
+    /// instalados y casos inciertos.
     fn classify(&self, home: &Path, locations: Vec<Location>) -> AppLeftover {
         let folder = locations[0]
             .target
@@ -687,6 +710,7 @@ impl InstalledIndex {
     }
 }
 
+/// Busca y clasifica restos de aplicaciones sin seguir enlaces y permite cancelar el recorrido.
 pub fn scan(home: &Path, cancel: &AtomicBool) -> Result<Vec<AppLeftover>, String> {
     let home = fs::canonicalize(home).map_err(|e| e.to_string())?;
     let home_device = fs::metadata(&home).map_err(|e| e.to_string())?.dev();
@@ -701,7 +725,7 @@ pub fn scan(home: &Path, cancel: &AtomicBool) -> Result<Vec<AppLeftover>, String
         ".var/app",
     ] {
         let root = home.join(root);
-        // Reject redirected XDG parents as well as symlink candidates.
+        // Rechaza padres XDG redirigidos, igual que los candidatos que son enlaces simbólicos.
         if fs::canonicalize(&root).ok().as_ref() != Some(&root) {
             continue;
         }
@@ -739,6 +763,7 @@ pub fn scan(home: &Path, cancel: &AtomicBool) -> Result<Vec<AppLeftover>, String
     Ok(apps)
 }
 
+/// Agrupa ubicaciones de una misma aplicación para mostrar una propuesta de limpieza coherente.
 fn group_locations(
     home: &Path,
     index: &InstalledIndex,
@@ -760,6 +785,7 @@ fn group_locations(
     apps.sort_by_key(|a| std::cmp::Reverse(a.size()));
     apps
 }
+/// Examina una ubicación candidata y mide sus datos para construir un resto revisable.
 fn inspect(path: &Path, cancel: &AtomicBool, budget: &AtomicUsize) -> Option<Location> {
     let meta = fs::symlink_metadata(path).ok()?;
     if !meta.is_dir()
@@ -822,6 +848,8 @@ fn inspect(path: &Path, cancel: &AtomicBool, budget: &AtomicUsize) -> Option<Loc
     Some(location)
 }
 
+/// Descuenta únicamente las ubicaciones movidas correctamente para conservar los fallos en el
+/// inventario.
 #[cfg(test)]
 fn remove_trashed(apps: &mut Vec<AppLeftover>, moved: &[(PathBuf, u64)]) {
     let moved: HashSet<_> = moved.iter().map(|(path, _)| path).collect();
@@ -832,7 +860,8 @@ fn remove_trashed(apps: &mut Vec<AppLeftover>, moved: &[(PathBuf, u64)]) {
     apps.sort_by_key(|app| std::cmp::Reverse(app.size()));
 }
 
-/// Re-index immediately before removal, since installation state can change after a scan.
+/// Revalida el inventario de aplicaciones antes de enviar las ubicaciones seleccionadas a la
+/// papelera para respetar instalaciones posteriores al análisis.
 pub fn trash_with_progress(
     home: &Path,
     apps: &[AppLeftover],
@@ -852,8 +881,8 @@ pub fn trash_with_progress(
             if !app.selectable()
                 || !current.selectable()
                 || protected(home, path)
-                // Only something open inside the folder blocks it; an open parent
-                // directory (e.g. ~/.local/share held by an indexer) does not.
+                // Solo algo abierto dentro de la carpeta la bloquea; un directorio padre
+                // abierto (p. ej. ~/.local/share retenido por un indexador) no.
                 || busy.iter().any(|b| b.starts_with(path))
             {
                 result.failed.push((
@@ -862,7 +891,8 @@ pub fn trash_with_progress(
                 ));
                 continue;
             }
-            // Inspect again to catch new mounts and unreadable contents before moving a tree.
+            // Vuelve a inspeccionar para detectar montajes nuevos y contenidos ilegibles
+            // antes de mover un árbol.
             if inspect(path, &cancel, &AtomicUsize::new(0)).is_none_or(|l| !l.complete) {
                 result.failed.push((
                     path.clone(),
@@ -885,6 +915,8 @@ pub fn trash_with_progress(
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// Verifica que los alias y la normalización relacionan correctamente las identidades de
+    /// aplicaciones.
     #[test]
     fn aliases_and_normalization() {
         for (name, key) in [
@@ -906,6 +938,7 @@ mod tests {
         }
         assert_ne!(normalize("chromium"), normalize("google-chrome"));
     }
+    /// Verifica que solo se interpretan los campos y secciones pertinentes del archivo desktop.
     #[test]
     fn desktop_entry_fields_and_sections() {
         let app = parse_desktop("org.test.Editor.desktop", "[Desktop Entry]\nName=My\\sEditor\nExec=env FOO=bar /usr/bin/editor %U\nStartupWMClass=Editor\nIcon=editor-icon\nX-Flatpak=org.test.Editor\n[Desktop Action New]\nName=Wrong\nExec=wrong").unwrap();
@@ -930,6 +963,7 @@ mod tests {
         )
         .is_none());
     }
+    /// Verifica que la evidencia de retirada no ignora una reinstalación posterior.
     #[test]
     fn removal_history_respects_reinstallation() {
         let mut removed = HashMap::new();
@@ -944,6 +978,7 @@ mod tests {
         assert!(!removed.contains_key("foo"));
         assert_eq!(removed["bar"], "2025-03-01");
     }
+    /// Verifica que los datos compartidos y sensibles se mantienen protegidos.
     #[test]
     fn protects_shared_and_sensitive_data() {
         let home = Path::new("/home/test");
@@ -998,6 +1033,8 @@ mod tests {
         assert!(protected(home, Path::new("/tmp/app")));
         assert!(!protected(home, &home.join(".config/discord")));
     }
+    /// Verifica que las ubicaciones se agrupan y los datos instalados o inciertos no se
+    /// preseleccionan.
     #[test]
     fn groups_locations_and_never_selects_installed_or_unknown() {
         let home = tempfile::tempdir().unwrap();
@@ -1031,6 +1068,7 @@ mod tests {
         unknown.locations[0].complete = false;
         assert!(!unknown.selectable());
     }
+    /// Verifica que un comando instalado aporta evidencia para conservar sus carpetas.
     #[test]
     fn installed_command_claims_folders_named_after_it() {
         let mut index = InstalledIndex::default();
@@ -1040,6 +1078,8 @@ mod tests {
         assert!(!index.prefix_match(&normalize("gocryptfs-old")));
         assert!(!index.prefix_match(&normalize("voxtype")));
     }
+    /// Verifica que los identificadores y la incertidumbre del inventario producen decisiones
+    /// conservadoras.
     #[test]
     fn exact_ids_and_uncertain_inventory_are_conservative() {
         let home = tempfile::tempdir().unwrap();
@@ -1059,6 +1099,8 @@ mod tests {
             Status::Unknown
         );
     }
+    /// Verifica que los restos con evidencia y las carpetas de desarrollo tienen políticas
+    /// iniciales distintas.
     #[test]
     fn removal_evidence_and_developer_folders_have_distinct_defaults() {
         let home = tempfile::tempdir().unwrap();
@@ -1076,6 +1118,8 @@ mod tests {
             }
         }
     }
+    /// Verifica que un traslado parcial descuenta los bytes retirados y conserva las
+    /// ubicaciones fallidas.
     #[test]
     fn partial_trash_updates_sizes_and_keeps_failed_locations() {
         let home = tempfile::tempdir().unwrap();
@@ -1096,6 +1140,8 @@ mod tests {
         remove_trashed(&mut apps, &[(last.path, last.size)]);
         assert!(apps.is_empty());
     }
+    /// Verifica que el recorrido no sigue enlaces y atiende la cancelación sin demoras
+    /// innecesarias.
     #[test]
     fn traversal_does_not_follow_symlinks_and_cancellation_is_prompt() {
         let dir = tempfile::tempdir().unwrap();

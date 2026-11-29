@@ -1,59 +1,65 @@
-//! StatusNotifierItem system tray integration.
+//! Integración con la bandeja del sistema mediante StatusNotifierItem.
 //!
-//! KDE supports this natively. GNOME requires the AppIndicator and
-//! KStatusNotifierItem Support extension.
+//! KDE lo admite de forma nativa. GNOME requiere la extensión AppIndicator
+//! and KStatusNotifierItem Support.
 //!
-//! The icon travels to the host as an `IconPixmap` (raw ARGB32 rasterised from
-//! the symbolic SVG embedded in the binary) rather than as a bare `IconName`.
-//! Name-based lookup is unreliable: hosts implement the search differently and
-//! most only probe `<theme>/<size>/{apps,status,panel}/`, so an icon living in
-//! `<theme>/symbolic/apps/` is never found and the tray shows an empty slot.
-//! Sending the pixels makes the icon independent of the host's search rules, of
-//! icon caches, and of whether the app is installed at all. `icon_name` and
-//! `icon_theme_path` remain as a secondary path for hosts that prefer to
-//! resolve — and recolour — a themed icon themselves.
+//! El icono viaja al anfitrión como `IconPixmap` (ARGB32 sin procesar,
+//! rasterizado desde el SVG simbólico integrado en el binario) en lugar de un
+//! simple `IconName`. La búsqueda por nombre no es fiable: cada anfitrión la
+//! implementa de manera distinta y la mayoría solo sondea
+//! `<tema>/<tamaño>/{apps,status,panel}/`, de modo que un icono que vive en
+//! `<tema>/symbolic/apps/` nunca se encuentra y la bandeja muestra un hueco
+//! vacío. Enviar los píxeles hace que el icono sea independiente de las reglas
+//! de búsqueda del anfitrión, de las cachés de iconos y de si la aplicación
+//! está instalada o no. `icon_name` e `icon_theme_path` se mantienen como vía
+//! secundaria para los anfitriones que prefieren resolver —y recolorear— por
+//! sí mismos un icono temático.
 //!
-//! Because the pixmap is pre-rendered, its colour has to be chosen by us. It is
-//! fixed to the panel foreground rather than the application's colour scheme —
-//! see [`TRAY_FOREGROUND`] for why keying it off `StyleManager::is_dark()` was
-//! wrong. Hosts that resolve `icon_name` recolour the icon themselves via the
-//! `currentColor` markup in the SVG.
+//! Como el pixmap se pre-renderiza, su color lo elegimos nosotros. Se fija al
+//! primer plano del panel en lugar del esquema de colores de la aplicación —
+//! ver [`TRAY_FOREGROUND`] para saber por qué basarlo en
+//! `StyleManager::is_dark()` era un error. Los anfitriones que resuelven
+//! `icon_name` recolorean el icono por su cuenta mediante el marcado
+//! `currentColor` del SVG.
 
 use ksni::menu::{MenuItem, StandardItem};
 use ksni::{Tray, TrayMethods};
 
-/// Monochrome tray artwork. The symbolic SVG is the single source of truth —
-/// editing it changes what the tray draws, with no export step to forget.
+/// Arte monocromo de la bandeja. El SVG simbólico es la única fuente de
+/// verdad — editarlo cambia lo que dibuja la bandeja, sin ningún paso de
+/// exportación que olvidar.
 const TRAY_SVG: &str =
     include_str!("../data/icons/hicolor/symbolic/apps/io.github.wfpaisa.Magnifico-symbolic.svg");
 
-/// Line art for the context-menu entries, copied from the external icon set.
-/// They paint with `currentColor`, which librsvg cannot resolve on its own, so
-/// [`render_menu_icon`] swaps in a concrete colour before rasterising.
+/// Arte lineal para las entradas del menú contextual, copiado del conjunto de
+/// iconos externo. Se pintan con `currentColor`, que librsvg no puede resolver
+/// por sí mismo, así que [`render_menu_icon`] sustituye un color concreto
+/// antes de rasterizar.
 const MENU_OPEN_SVG: &str = include_str!("../data/icons/tray/open.svg");
 const MENU_CLEAN_SVG: &str = include_str!("../data/icons/tray/clean.svg");
 const MENU_CLOSE_SVG: &str = include_str!("../data/icons/tray/close.svg");
 
-/// Edge, in pixels, of the PNG sent for each menu entry.
+/// Lado, en píxeles, del PNG enviado para cada entrada del menú.
 const MENU_ICON_SIZE: i32 = 32;
 
-/// Sizes offered to the host so it can pick the one matching its panel instead
-/// of rescaling a single bitmap.
+/// Tamaños ofrecidos al anfitrión para que elija el que coincide con su panel
+/// en lugar de reescalar un único mapa de bits.
 const TRAY_SIZES: [i32; 6] = [16, 22, 24, 32, 48, 64];
 
-/// Foreground the tray pixmap is rasterised with.
+/// Primer plano con el que se rasteriza el pixmap de la bandeja.
 ///
-/// Deliberately fixed rather than derived from the application's colour scheme.
-/// A StatusNotifier panel is not the application window: GNOME's top bar and
-/// KDE's default panel are dark whether or not the desktop is in light mode, so
-/// keying the glyph off `StyleManager::is_dark()` painted a dark icon onto a
-/// dark panel. It was also read during `startup()`, before libadwaita had
-/// settled the scheme, so it reported light on a dark desktop and never
-/// corrected itself because no scheme change followed.
+/// Fijado deliberadamente en lugar de derivarlo del esquema de colores de la
+/// aplicación. Un panel StatusNotifier no es la ventana de la aplicación: la
+/// barra superior de GNOME y el panel predeterminado de KDE son oscuros, se
+/// use o no el modo claro del escritorio, así que basar el glifo en
+/// `StyleManager::is_dark()` pintaba un icono oscuro sobre un panel oscuro.
+/// También se leía durante `startup()`, antes de que libadwaita asentara el
+/// esquema, por lo que informaba claro en un escritorio oscuro y nunca se
+/// corregía porque no llegaba ningún cambio de esquema.
 ///
-/// Hosts that resolve `icon_name` instead still recolour the icon themselves —
-/// that is what the `currentColor` markup in the SVG is for. This constant only
-/// governs the pixmap we hand to hosts that do not.
+/// Los anfitriones que resuelven `icon_name` siguen recoloreando el icono por
+/// su cuenta — para eso está el marcado `currentColor` del SVG. Esta constante
+/// solo gobierna el pixmap que entregamos a los anfitriones que no lo hacen.
 const TRAY_FOREGROUND: &str = "#ffffff";
 
 #[derive(Debug, Clone, Copy)]
@@ -73,12 +79,12 @@ pub enum TrayStatus {
 pub enum TrayCmd {
     Enable,
     Disable,
-    /// Replace the rasterised artwork, e.g. after a light/dark switch.
+    /// Reemplaza el arte rasterizado, por ejemplo tras un cambio entre claro y oscuro.
     SetIcons(Vec<ksni::Icon>),
 }
 
-/// PNG bytes for the menu entries (`dbusmenu` `icon-data`). Empty when
-/// rasterising failed, which simply leaves that entry without an icon.
+/// Bytes PNG para las entradas del menú (`icon-data` de `dbusmenu`). Vacío cuando
+/// falló la rasterización, lo que simplemente deja esa entrada sin icono.
 #[derive(Debug, Clone, Default)]
 pub struct MenuIcons {
     open: Vec<u8>,
@@ -90,36 +96,35 @@ struct MagnificoTray {
     tx: async_channel::Sender<TrayAction>,
     status_tx: async_channel::Sender<TrayStatus>,
     icon_name: String,
-    /// Rasterised on the main thread; `ksni::Icon` is plain data, so it moves
-    /// to the tray's thread with the struct.
+    /// Rasterizado en el hilo principal; `ksni::Icon` son datos planos, así que se
+    /// traslada al hilo de la bandeja junto con la estructura.
     icons: Vec<ksni::Icon>,
     menu_icons: MenuIcons,
 }
 
 impl MagnificoTray {
+    /// Envía la acción de la bandeja al controlador para ejecutarla en el flujo de la
+    /// aplicación.
     fn emit(&self, action: TrayAction) {
         let _ = self.tx.try_send(action);
     }
 }
 
-/// The symbolic SVG resolved to the panel foreground.
+/// Prepara el SVG con el color del panel para que el icono siga siendo visible con cualquier
+/// tema de la aplicación.
 fn panel_svg() -> String {
     TRAY_SVG.replace("#ffffff", TRAY_FOREGROUND)
 }
 
-/// Rasterise the symbolic icon at `size`×`size` into the `IconPixmap` wire
-/// format: ARGB32, network byte order, rows packed tightly (no rowstride
-/// padding, which gdk-pixbuf may add).
-///
-/// Rendering goes through gdk-pixbuf's SVG loader (librsvg). Without it the
-/// icon list comes back empty and hosts fall back to `icon_name`.
+/// Rasteriza el SVG mediante gdk-pixbuf en ARGB32 de red, con filas sin relleno, para entregar
+/// el formato requerido por IconPixmap; si falla, el panel recurre al nombre del icono.
 fn render_icon(svg: &[u8], size: i32) -> Option<ksni::Icon> {
     use gtk4::gdk_pixbuf::PixbufLoader;
     use gtk4::prelude::PixbufLoaderExt;
 
     let loader = PixbufLoader::with_type("svg").ok()?;
-    // Must be set before the data is written: it scales the SVG while parsing
-    // instead of resampling a bitmap afterwards, so every size stays crisp.
+    // Debe fijarse antes de escribir los datos: escala el SVG durante el análisis
+    // en lugar de remuestrear un mapa de bits después, así cada tamaño se mantiene nítido.
     loader.set_size(size, size);
     loader.write(svg).ok()?;
     loader.close().ok()?;
@@ -134,8 +139,8 @@ fn render_icon(svg: &[u8], size: i32) -> Option<ksni::Icon> {
     let (width, height) = (pixbuf.width() as usize, pixbuf.height() as usize);
     let channels = pixbuf.n_channels() as usize;
     let rowstride = pixbuf.rowstride() as usize;
-    // SAFETY: the pixbuf is owned by this function and is neither mutated nor
-    // shared while the slice is alive.
+    // SAFETY: el pixbuf es propiedad de esta función y no se muta ni se
+    // comparte mientras el segmento está vivo.
     let pixels = unsafe { pixbuf.pixels() };
 
     let mut data = Vec::with_capacity(width * height * 4);
@@ -154,8 +159,8 @@ fn render_icon(svg: &[u8], size: i32) -> Option<ksni::Icon> {
     })
 }
 
-/// Rasterise the tray artwork at every size a host might ask for. Call this on
-/// the GTK main thread — it uses gdk-pixbuf.
+/// Genera los tamaños de icono requeridos por la bandeja; debe llamarse en el hilo principal de
+/// GTK porque utiliza gdk-pixbuf.
 pub fn render_tray_icons() -> Vec<ksni::Icon> {
     let svg = panel_svg();
     TRAY_SIZES
@@ -164,9 +169,8 @@ pub fn render_tray_icons() -> Vec<ksni::Icon> {
         .collect()
 }
 
-/// Rasterise one menu glyph to PNG in the panel foreground. The menu is drawn
-/// by the host, so — like the tray pixmap — the colour is fixed to white rather
-/// than following the application's scheme.
+/// Rasteriza el icono del menú como PNG con el color fijo del panel para mantenerlo visible con
+/// independencia del tema de la aplicación.
 fn render_menu_icon(svg: &str) -> Vec<u8> {
     use gtk4::gdk_pixbuf::PixbufLoader;
     use gtk4::prelude::PixbufLoaderExt;
@@ -182,8 +186,8 @@ fn render_menu_icon(svg: &str) -> Vec<u8> {
     render().unwrap_or_default()
 }
 
-/// Rasterise the menu glyphs. Call this on the GTK main thread, like
-/// [`render_tray_icons`].
+/// Prepara los iconos del menú en el hilo principal de GTK para no usar gdk-pixbuf desde el
+/// servicio de bandeja.
 pub fn render_menu_icons() -> MenuIcons {
     MenuIcons {
         open: render_menu_icon(MENU_OPEN_SVG),
@@ -193,18 +197,22 @@ pub fn render_menu_icons() -> MenuIcons {
 }
 
 impl Tray for MagnificoTray {
+    /// Proporciona el identificador del servicio para registrar la bandeja en el escritorio.
     fn id(&self) -> String {
         crate::APP_ID.to_string()
     }
 
+    /// Proporciona el título visible para identificar este elemento en la interfaz.
     fn title(&self) -> String {
         crate::APP_NAME.to_string()
     }
 
+    /// Selecciona el nombre del icono que representa este elemento en la interfaz.
     fn icon_name(&self) -> String {
         self.icon_name.clone()
     }
 
+    /// Construye el texto emergente para identificar la aplicación desde el panel.
     fn tool_tip(&self) -> ksni::ToolTip {
         ksni::ToolTip {
             title: crate::APP_NAME.to_string(),
@@ -214,15 +222,14 @@ impl Tray for MagnificoTray {
         }
     }
 
-    /// Only a hint for hosts that resolve `icon_name` themselves — the pixmap
-    /// is what actually gets drawn. Returns the first theme root that really
-    /// holds our icon, so we never advertise a stale or dev-only path.
+    /// Devuelve la primera raíz de tema que contiene el icono para ofrecer un respaldo válido a
+    /// los paneles que resuelven su nombre.
     fn icon_theme_path(&self) -> String {
-        // A *base* directory — the one that contains `hicolor/`, not `hicolor`
-        // itself. `Gtk.IconTheme.append_search_path` and Qt's
-        // `themeSearchPaths` both expect a base; given a theme directory they
-        // read `symbolic/` and `scalable/` as if those were theme names, and
-        // the lookup silently finds nothing.
+        // Un directorio *base*: el que contiene `hicolor/`, no `hicolor`
+        // en sí. `Gtk.IconTheme.append_search_path` y `themeSearchPaths` de Qt
+        // esperan una base; si se les da un directorio de tema, leen
+        // `symbolic/` y `scalable/` como si fueran nombres de tema, y
+        // la búsqueda no encuentra nada en silencio.
         let bases = [
             "/usr/share/icons".to_string(),
             "/usr/local/share/icons".to_string(),
@@ -242,26 +249,31 @@ impl Tray for MagnificoTray {
             .unwrap_or_default()
     }
 
-    /// The authoritative icon: raw pixels, so no host-side theme lookup is
-    /// involved. Empty only if rasterising fails, in which case hosts fall back
-    /// to `icon_name`.
+    /// Entrega los píxeles del icono sin consultas al tema del panel; si la rasterización
+    /// falla, devuelve una lista vacía para activar el respaldo por nombre.
     fn icon_pixmap(&self) -> Vec<ksni::Icon> {
         self.icons.clone()
     }
 
+    /// Emite la acción de apertura para presentar la ventana cuando se pulsa el icono de
+    /// bandeja.
     fn activate(&mut self, _x: i32, _y: i32) {
         self.emit(TrayAction::Open);
     }
 
+    /// Registra la disponibilidad del observador para seguir el estado de integración con el
+    /// panel.
     fn watcher_online(&self) {
         let _ = self.status_tx.try_send(TrayStatus::Available);
     }
 
+    /// Registra la desconexión del observador para reflejar que el panel ya no está disponible.
     fn watcher_offline(&self, _reason: ksni::OfflineReason) -> bool {
         let _ = self.status_tx.try_send(TrayStatus::Unavailable);
         true
     }
 
+    /// Construye las acciones del menú de bandeja para abrir, limpiar o salir de la aplicación.
     fn menu(&self) -> Vec<MenuItem<Self>> {
         vec![
             StandardItem {
@@ -290,6 +302,8 @@ impl Tray for MagnificoTray {
     }
 }
 
+/// Inicia el servicio StatusNotifierItem para integrar la aplicación en el panel del
+/// escritorio.
 pub fn start_tray_service(
     initial_icons: Vec<ksni::Icon>,
     menu_icons: MenuIcons,
@@ -304,8 +318,8 @@ pub fn start_tray_service(
 
     crate::runtime().spawn(async move {
         let mut handle: Option<ksni::Handle<MagnificoTray>> = None;
-        // Kept so a tray enabled *after* a theme change still starts with the
-        // right artwork.
+        // Se conserva para que una bandeja habilitada *después* de un cambio de tema
+        // siga arrancando con el arte correcto.
         let mut icons = initial_icons;
 
         while let Ok(command) = cmd_rx.recv().await {
@@ -338,8 +352,8 @@ pub fn start_tray_service(
                     let _ = status_tx.try_send(TrayStatus::Unavailable);
                 }
                 TrayCmd::SetIcons(new_icons) => {
-                    // An empty set means rasterising failed; keeping the old
-                    // artwork beats blanking the tray slot.
+                    // Un conjunto vacío significa que la rasterización falló; conservar el
+                    // arte antiguo es mejor que dejar vacío el hueco de la bandeja.
                     if new_icons.is_empty() {
                         continue;
                     }
@@ -363,12 +377,13 @@ pub fn start_tray_service(
     (cmd_tx, action_rx, status_rx)
 }
 
+/// Selecciona el icono simbólico de la bandeja para mantener una identidad visual estable.
 fn tray_icon_name() -> String {
-    // StatusNotifier hosts only apply the panel foreground color when they
-    // resolve a symbolic icon through the current icon theme. Passing an
-    // absolute SVG path makes GNOME AppIndicator treat it as an already
-    // rendered image, leaving its source fill untouched on dark panels.
-    // The icon is installed into hicolor/symbolic/apps by every package.
+    // Los anfitriones StatusNotifier solo aplican el color de primer plano del panel
+    // cuando resuelven un icono simbólico a través del tema de iconos actual. Pasar una
+    // ruta absoluta del SVG hace que GNOME AppIndicator lo trate como una imagen ya
+    // renderizada, dejando intacto su relleno original en paneles oscuros.
+    // El icono se instala en hicolor/symbolic/apps por cada paquete.
     format!("{}-symbolic", crate::APP_ID)
 }
 
@@ -376,6 +391,8 @@ fn tray_icon_name() -> String {
 mod tests {
     use super::*;
 
+    /// Construye una bandeja de prueba para comprobar sus propiedades sin iniciar el servicio
+    /// real.
     fn test_tray(icons: Vec<ksni::Icon>) -> MagnificoTray {
         let (tx, _rx) = async_channel::unbounded();
         let (status_tx, _status_rx) = async_channel::unbounded();
@@ -388,20 +405,17 @@ mod tests {
         }
     }
 
+    /// Verifica que el SVG simbólico utiliza únicamente el color actual.
     #[test]
     fn symbolic_source_paints_with_current_color_only() {
         assert!(TRAY_SVG.contains("color=\"#ffffff\""));
         assert!(TRAY_SVG.contains("ColorScheme-Text"));
-        // A line icon: the outline is painted, the inside stays transparent.
+        // Un icono lineal: el contorno se pinta, el interior queda transparente.
         assert!(TRAY_SVG.contains("fill=\"none\""));
         assert!(TRAY_SVG.contains("stroke=\"currentColor\""));
     }
 
-    /// Image loaders sniff the format from the head of the file. GNOME's glycin
-    /// SVG loader rejects the icon as "Unknown image format: application/xml"
-    /// once a long comment header pushes `<svg` out of that window, and the
-    /// only visible symptom is an empty tray slot — `IconPixmap` comes back
-    /// with zero entries and nothing is logged.
+    /// Verifica que el inicio del SVG sigue siendo reconocible por el detector de formato.
     #[test]
     fn svg_root_element_stays_within_the_format_sniffing_window() {
         let offset = TRAY_SVG
@@ -413,10 +427,12 @@ mod tests {
         );
     }
 
+    /// Verifica que el icono de bandeja usa el color del panel con independencia del tema de la
+    /// aplicación.
     #[test]
     fn tray_glyph_is_panel_foreground_not_app_theme() {
-        // Regression: the glyph used to follow StyleManager::is_dark(), which
-        // painted a dark icon onto GNOME's always-dark top bar.
+        // Regresión: el glifo seguía a StyleManager::is_dark(), que pintaba
+        // un icono oscuro sobre la barra superior de GNOME, siempre oscura.
         let svg = panel_svg();
         assert!(svg.contains(TRAY_FOREGROUND));
         assert!(
@@ -425,8 +441,8 @@ mod tests {
         );
     }
 
-    /// The colour the glyph is actually painted with: the first pixel whose
-    /// alpha is fully opaque, returned as (r, g, b) from the ARGB32 buffer.
+    /// Obtiene el primer píxel completamente opaco del búfer ARGB32 como RGB para verificar el
+    /// color real del icono.
     fn first_opaque_pixel(icon: &ksni::Icon) -> Option<(u8, u8, u8)> {
         icon.data
             .as_chunks::<4>()
@@ -436,12 +452,13 @@ mod tests {
             .map(|px| (px[1], px[2], px[3]))
     }
 
+    /// Verifica que los píxeles del icono rasterizado utilizan el color del panel.
     #[test]
     fn rasterised_tray_icon_is_drawn_in_the_panel_foreground() {
         let icons = render_tray_icons();
 
-        // No SVG loader (librsvg) on this machine: the tray falls back to
-        // `icon_name` and there is nothing to assert about pixels.
+        // Sin cargador de SVG (librsvg) en esta máquina: la bandeja recurre a
+        // `icon_name` y no hay nada que verificar sobre los píxeles.
         if icons.is_empty() {
             eprintln!("skipped: gdk-pixbuf has no SVG loader");
             return;
@@ -453,7 +470,7 @@ mod tests {
             assert_eq!(icon.data.len(), (size * size * 4) as usize);
         }
 
-        // The thin outline only reaches full opacity at the larger sizes.
+        // El contorno fino solo alcanza la opacidad total en los tamaños mayores.
         let largest = icons.last().expect("at least one size");
         let drawn = first_opaque_pixel(largest).expect("icon draws something");
         assert_eq!(
@@ -464,6 +481,8 @@ mod tests {
         );
     }
 
+    /// Verifica que la bandeja utiliza un icono simbólico y las acciones del menú incluyen
+    /// imágenes PNG.
     #[test]
     fn tray_uses_symbolic_icon_and_menu_actions_carry_png_icons() {
         let tray = test_tray(Vec::new());
@@ -482,7 +501,7 @@ mod tests {
             };
             assert_eq!(item.label, expected_label);
             assert!(item.icon_name.is_empty());
-            // No SVG loader on this machine: the entry just has no icon.
+            // Sin cargador de SVG en esta máquina: la entrada simplemente no tiene icono.
             if !item.icon_data.is_empty() {
                 assert_eq!(&item.icon_data[1..4], b"PNG");
             }

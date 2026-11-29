@@ -1,7 +1,8 @@
-//! Detail view of one scan category, laid out like the storage analyzer: a
-//! block map of the biggest folders, breadcrumbs, and a list of folders and
-//! files with size bars. Every entry has a check box, so the user can keep
-//! anything before cleaning. A back button returns to the dashboard.
+//! Vista de detalle de una categoría del análisis, con la misma disposición que el
+//! analizador de almacenamiento: un mapa de bloques de las carpetas más grandes,
+//! migas de pan y una lista de carpetas y archivos con barras de tamaño. Cada
+//! entrada tiene una casilla, de modo que el usuario pueda conservar cualquier
+//! elemento antes de limpiar. Un botón de volver regresa al panel principal.
 
 use super::scan_overview::{format_size, safety_pill};
 use super::storage_analyzer_page::{
@@ -21,11 +22,11 @@ use std::rc::Rc;
 const MAX_TREEMAP_ITEMS: usize = 10;
 const MAX_ROWS: usize = 300;
 
-/// Treemap block on screen: x, y, width, height and the folder it opens.
+/// Bloque treemap en pantalla: x, y, ancho, alto y la carpeta que abre.
 type Hit = (f64, f64, f64, f64, Option<PathBuf>);
 
-/// A folder or file inside the category. Folders with a single sub-folder
-/// and no files of their own are merged into one entry ("a/b/c").
+/// Una carpeta o archivo dentro de la categoría. Las carpetas con una única
+/// subcarpeta y sin archivos propios se fusionan en una sola entrada («a/b/c»).
 #[derive(Debug, Clone)]
 pub struct Node {
     pub path: PathBuf,
@@ -45,6 +46,8 @@ struct Builder {
 }
 
 impl Builder {
+    /// Inserta una ruta en el árbol de detalles para agrupar archivos por su jerarquía de
+    /// carpetas.
     fn insert(&mut self, parts: &[OsString], size: u64) {
         self.size += size;
         self.files += 1;
@@ -55,6 +58,8 @@ impl Builder {
         }
     }
 
+    /// Convierte el árbol acumulado en nodos de presentación para mostrar sus tamaños y
+    /// descendientes.
     fn into_node(self, path: PathBuf, label: String) -> Node {
         let mut children: Vec<Node> = Vec::new();
         for (name, builder) in self.dirs {
@@ -85,7 +90,8 @@ impl Builder {
 }
 
 impl Node {
-    /// Merge chains like `.cache` → `foo` → `bar` into one entry.
+    /// Compacta cadenas de un solo hijo para reducir niveles innecesarios en la navegación de
+    /// detalles.
     fn compressed(mut self) -> Node {
         while self.is_dir && self.children.len() == 1 && self.children[0].is_dir {
             let child = self.children.remove(0);
@@ -96,8 +102,8 @@ impl Node {
         self
     }
 
-    /// Tree of the category's files. The root is the deepest folder that
-    /// holds all of them.
+    /// Construye el árbol de archivos con raíz en su ancestro común más profundo para ofrecer
+    /// una navegación compacta del resultado.
     pub fn from_result(result: &ScanResult, root_label: &str) -> Node {
         let mut builder = Builder::default();
         for file in &result.files {
@@ -109,8 +115,8 @@ impl Node {
             builder.insert(&parts, file.size);
         }
         let mut root = builder.into_node(PathBuf::new(), root_label.to_string());
-        // Walk down while there is only one folder, so the first screen
-        // shows something useful instead of "/" → "home" → "user".
+        // Descender mientras solo haya una carpeta, para que la primera
+        // pantalla muestre algo útil en lugar de "/" → "home" → "user".
         while root.children.len() == 1 && root.children[0].is_dir {
             let child = root.children.remove(0);
             root.path = child.path;
@@ -120,6 +126,7 @@ impl Node {
         root
     }
 
+    /// Localiza el nodo de una ruta para recuperar su detalle dentro del árbol.
     fn at(&self, trail: &[usize]) -> &Node {
         let mut node = self;
         for index in trail {
@@ -129,13 +136,14 @@ impl Node {
     }
 }
 
-/// True when the path, or a folder that holds it, was unticked.
+/// Comprueba si una ruta o su ancestro está desmarcado para respetar exclusiones de carpetas
+/// completas.
 pub fn is_excluded(path: &Path, excluded: &HashSet<PathBuf>) -> bool {
     path.ancestors().any(|p| excluded.contains(p))
 }
 
-/// Copy of `result` without the unticked paths. Folders that hold an
-/// unticked path are kept too, so they are never removed as "empty".
+/// Excluye las rutas desmarcadas y evita retirar sus directorios contenedores como vacíos para
+/// proteger el contenido no seleccionado.
 pub fn without_excluded(result: &ScanResult, excluded: &HashSet<PathBuf>) -> ScanResult {
     if excluded.is_empty() {
         return result.clone();
@@ -172,7 +180,7 @@ pub struct DetailCallbacks {
     pub on_clean: Box<dyn Fn(ScanResult)>,
 }
 
-/// What the header shows.
+/// Lo que muestra el encabezado.
 pub struct Heading {
     pub title: String,
     pub explanation: String,
@@ -199,8 +207,8 @@ struct State {
     callbacks: DetailCallbacks,
 }
 
-/// Read-only view of what one rule would remove; nothing can be cleaned
-/// from here. `on_close` runs when the user presses Close.
+/// Construye una vista de solo revisión para mostrar el alcance de una regla sin ejecutar la
+/// limpieza.
 pub fn build_preview(
     heading: Heading,
     found: ScanResult,
@@ -215,6 +223,7 @@ pub fn build_preview(
     build_view(heading, found, HashSet::new(), None, callbacks)
 }
 
+/// Construye el detalle navegable con selección y tamaños para revisar una categoría.
 fn build_view(
     heading: Heading,
     found: ScanResult,
@@ -226,7 +235,7 @@ fn build_view(
     let page = gtk4::Box::new(gtk4::Orientation::Vertical, 12);
     page.set_margin_top(18);
 
-    // Header: back, title with safety label, link to the rules.
+    // Encabezado: volver, título con etiqueta de seguridad y enlace a las reglas.
     let header = gtk4::Box::new(gtk4::Orientation::Horizontal, 12);
     let back = gtk4::Button::new();
     let back_content = gtk4::Box::new(gtk4::Orientation::Horizontal, 6);
@@ -291,7 +300,7 @@ fn build_view(
     treemap_frame.set_child(Some(&treemap));
     page.append(&treemap_frame);
 
-    // "Select all" for the folder on screen, then where we are.
+    // «Seleccionar todo» para la carpeta en pantalla y, después, la ubicación actual.
     let list_header = gtk4::Box::new(gtk4::Orientation::Horizontal, 12);
     list_header.set_margin_start(8);
     let select_all = gtk4::CheckButton::with_label(&tr("Select all"));
@@ -316,7 +325,7 @@ fn build_view(
     scrolled.set_child(Some(&list));
     page.append(&scrolled);
 
-    // Bottom bar: what is ticked, how it will be removed, clean button.
+    // Barra inferior: qué está marcado, cómo se eliminará y botón de limpieza.
     let bottom = gtk4::Box::new(gtk4::Orientation::Horizontal, 12);
     bottom.add_css_class("storage-selection-bar");
     let copy = gtk4::Box::new(gtk4::Orientation::Vertical, 2);
@@ -431,7 +440,7 @@ fn build_view(
     treemap.add_controller(click);
     treemap.set_cursor_from_name(Some("pointer"));
 
-    // The page owns the state; every other closure holds a weak reference.
+    // La página posee el estado; todas las demás clausuras guardan una referencia débil.
     let keep = state.clone();
     page.connect_destroy(move |_| {
         keep.hits.borrow_mut().clear();
@@ -441,9 +450,8 @@ fn build_view(
     page.upcast()
 }
 
-/// Run `change` after the current input event is done. Clicking a button
-/// that rebuilds its own container would otherwise free the button while
-/// GTK is still delivering the click (and its tooltip), which crashes GTK.
+/// Ejecuta el cambio al terminar el evento actual para no destruir un botón mientras GTK
+/// entrega su pulsación o gestiona su ayuda emergente.
 fn later(state: &Rc<State>, change: impl FnOnce(&Rc<State>) + 'static) {
     let weak = Rc::downgrade(state);
     glib::idle_add_local_once(move || {
@@ -453,6 +461,7 @@ fn later(state: &Rc<State>, change: impl FnOnce(&Rc<State>) + 'static) {
     });
 }
 
+/// Navega al hijo elegido para explorar los objetivos de una subcarpeta.
 fn open_child(state: &Rc<State>, path: &Path) {
     let index = {
         let trail = state.trail.borrow();
@@ -468,6 +477,7 @@ fn open_child(state: &Rc<State>, path: &Path) {
     }
 }
 
+/// Actualiza la vista con el estado disponible para mantener la información mostrada al día.
 fn refresh(state: &Rc<State>) {
     refresh_breadcrumbs(state);
     refresh_rows(state);
@@ -475,6 +485,7 @@ fn refresh(state: &Rc<State>) {
     state.treemap.queue_draw();
 }
 
+/// Actualiza las migas de navegación para permitir volver a carpetas anteriores del detalle.
 fn refresh_breadcrumbs(state: &Rc<State>) {
     let container = &state.breadcrumbs;
     while let Some(child) = container.first_child() {
@@ -507,6 +518,7 @@ fn refresh_breadcrumbs(state: &Rc<State>) {
     }
 }
 
+/// Reconstruye las filas del nodo actual para reflejar sus exclusiones y tamaños.
 fn refresh_rows(state: &Rc<State>) {
     let list = &state.list;
     while let Some(child) = list.first_child() {
@@ -539,6 +551,7 @@ fn refresh_rows(state: &Rc<State>) {
     }
 }
 
+/// Construye la fila de un nodo para mostrar su nombre, tamaño y estado de selección.
 fn row_for(
     state: &Rc<State>,
     node: &Node,
@@ -569,7 +582,7 @@ fn row_for(
             if check.is_active() {
                 excluded.remove(&path);
             } else {
-                // A folder entry replaces any choices made inside it.
+                // La entrada de una carpeta reemplaza cualquier elección hecha dentro de ella.
                 excluded.retain(|p| !p.starts_with(&path));
                 excluded.insert(path.clone());
             }
@@ -657,7 +670,8 @@ fn row_for(
     row
 }
 
-/// Tick "Select all" when nothing in the open folder is unticked.
+/// Ajusta el control de selección global para representar la selección completa o parcial del
+/// nodo.
 fn sync_select_all(state: &Rc<State>) {
     let all = {
         let trail = state.trail.borrow();
@@ -671,6 +685,8 @@ fn sync_select_all(state: &Rc<State>) {
     state.syncing.set(false);
 }
 
+/// Recalcula los elementos elegidos para mantener coherentes el detalle y el resultado
+/// limpiable.
 fn refresh_selection(state: &Rc<State>) {
     sync_select_all(state);
     let chosen = without_excluded(&state.found, &state.excluded.borrow());
@@ -708,6 +724,7 @@ fn refresh_selection(state: &Rc<State>) {
     state.clean_button.set_sensitive(!chosen.is_empty());
 }
 
+/// Dibuja el reparto de tamaños del nodo para facilitar la revisión visual de sus objetivos.
 fn draw_treemap(
     state: &Rc<State>,
     area: &gtk4::DrawingArea,
@@ -809,6 +826,7 @@ fn draw_treemap(
     state.hits.replace(hits);
 }
 
+/// Abrevia la carpeta personal en la ruta para mantener legibles las ubicaciones del detalle.
 fn home_relative(path: &Path) -> String {
     match dirs::home_dir() {
         Some(home) if path.starts_with(&home) => {
@@ -818,7 +836,8 @@ fn home_relative(path: &Path) -> String {
     }
 }
 
-/// Icon and one-line description of what the removal method does.
+/// Explica el método de eliminación vigente para que el usuario conozca cómo se tratará la
+/// selección.
 fn method_summary(method: RemovalMethod) -> (&'static str, String) {
     match method {
         RemovalMethod::Secure => (
@@ -841,6 +860,8 @@ mod tests {
     use super::*;
     use crate::models::FileEntry;
 
+    /// Construye un resultado temporal de prueba para comprobar el árbol de detalles y sus
+    /// exclusiones.
     fn result(paths: &[(&str, u64)]) -> ScanResult {
         let mut r = ScanResult::new();
         for (p, s) in paths {
@@ -849,6 +870,7 @@ mod tests {
         r
     }
 
+    /// Verifica que el árbol comienza en el ancestro común y compacta cadenas de un solo hijo.
     #[test]
     fn tree_starts_at_the_common_folder_and_merges_single_chains() {
         let r = result(&[
@@ -863,6 +885,8 @@ mod tests {
         assert_eq!(root.children[1].label, "b");
     }
 
+    /// Verifica que desmarcar carpetas excluye sus archivos y conserva los directorios padre
+    /// necesarios.
     #[test]
     fn unticked_folders_drop_their_files_and_keep_parent_directories() {
         let mut r = result(&[("/c/a/1", 10), ("/c/a/2", 10), ("/c/b/3", 7)]);

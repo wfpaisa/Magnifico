@@ -1,6 +1,7 @@
-//! Motion for the cleanup screen, drawn with Cairo on the frame clock:
-//! a spinner that does not depend on animated icons, and the particles
-//! that stream from the mosaic into the clean button while a cleanup runs.
+//! Movimiento de la pantalla de limpieza, dibujado con Cairo sobre el reloj de
+//! fotogramas: un indicador que no depende de los iconos animados y las partículas
+//! que fluyen del mosaico hacia el botón de limpieza mientras se ejecuta una
+//! limpieza.
 
 use gtk4::glib;
 use gtk4::prelude::*;
@@ -19,6 +20,7 @@ const REDOWNLOAD: Rgb = (
     0x7A as f64 / 255.0,
 );
 
+/// Interpola dos valores para calcular estados intermedios de las animaciones.
 fn mix(a: Rgb, b: Rgb, t: f64) -> Rgb {
     (
         a.0 + (b.0 - a.0) * t,
@@ -27,6 +29,7 @@ fn mix(a: Rgb, b: Rgb, t: f64) -> Rgb {
     )
 }
 
+/// Suaviza el avance de una transición para evitar cambios bruscos al comenzar o terminar.
 fn ease_in_out(t: f64) -> f64 {
     if t < 0.5 {
         4.0 * t * t * t
@@ -35,19 +38,22 @@ fn ease_in_out(t: f64) -> f64 {
     }
 }
 
-/// Seconds on the widget's frame clock.
+/// Calcula el tiempo entre fotogramas para mantener estable la velocidad de los efectos.
 fn frame_seconds(clock: &gtk4::gdk::FrameClock) -> f64 {
     clock.frame_time() as f64 / 1e6
 }
 
-/// Small xorshift generator: the particles only need to look scattered.
+/// Pequeño generador xorshift: a las partículas solo les hace falta parecer dispersas.
 struct Rng(u64);
 
 impl Rng {
+    /// Inicializa el estado y las dependencias de este componente para gestionar los efectos de
+    /// limpieza.
     fn new() -> Self {
         Self(glib::monotonic_time() as u64 | 1)
     }
 
+    /// Avanza el generador de variaciones para distribuir las partículas del efecto.
     fn next(&mut self) -> f64 {
         self.0 ^= self.0 << 13;
         self.0 ^= self.0 >> 7;
@@ -55,6 +61,8 @@ impl Rng {
         (self.0 >> 11) as f64 / (1u64 << 53) as f64
     }
 
+    /// Obtiene una variación dentro del intervalo indicado para diversificar las trayectorias
+    /// visuales.
     fn range(&mut self, low: f64, high: f64) -> f64 {
         low + (high - low) * self.next()
     }
@@ -62,17 +70,19 @@ impl Rng {
 
 // ───────────────────────────── Spinner ─────────────────────────────
 
-/// A small grid of pixels breathing in the three impact colours.
+/// Una pequeña cuadrícula de píxeles que respira en los tres colores de impacto.
 #[derive(Clone)]
 pub struct Spinner {
     area: gtk4::DrawingArea,
     spinning: Rc<Cell<bool>>,
-    /// Frame-clock seconds of the last frame; the angle follows from it.
+    /// Segundos del reloj de fotogramas del último fotograma; el ángulo se deriva de él.
     phase: Rc<Cell<f64>>,
     tick: Rc<RefCell<Option<gtk4::TickCallbackId>>>,
 }
 
 impl Spinner {
+    /// Inicializa el estado y las dependencias de este componente para gestionar los efectos de
+    /// limpieza.
     pub fn new(size: i32) -> Self {
         let area = gtk4::DrawingArea::new();
         area.set_content_width(size);
@@ -88,8 +98,8 @@ impl Spinner {
         spinner.area.set_draw_func(move |_, cr, width, height| {
             draw_spinner(cr, f64::from(width), f64::from(height), phase.get());
         });
-        // Ticks only run while the spinner is on screen.
-        // Only the shared cells go in, not the area, so there is no cycle.
+        // Los ticks solo se ejecutan mientras el indicador está en pantalla.
+        // Solo entran las celdas compartidas, no el área, para que no haya ciclo.
         let (spinning, phase, slot) = (
             spinner.spinning.clone(),
             spinner.phase.clone(),
@@ -109,21 +119,24 @@ impl Spinner {
         spinner
     }
 
-    /// A spinner that is already turning, for places that only show it.
+    /// Construye un indicador giratorio para representar una tarea en curso.
     pub fn spinning_widget(size: i32) -> gtk4::DrawingArea {
         let spinner = Self::new(size);
         spinner.set_spinning(true);
         spinner.area
     }
 
+    /// Devuelve el contenedor visual para integrar este componente en la interfaz.
     pub fn widget(&self) -> &gtk4::DrawingArea {
         &self.area
     }
 
+    /// Consulta si el indicador sigue activo para coordinar su animación.
     pub fn is_spinning(&self) -> bool {
         self.spinning.get()
     }
 
+    /// Activa o detiene el indicador para reflejar el estado de la operación.
     pub fn set_spinning(&self, on: bool) {
         self.spinning.set(on);
         self.area.set_visible(on);
@@ -136,11 +149,14 @@ impl Spinner {
         }
     }
 
+    /// Registra las actualizaciones por fotograma para avanzar el indicador mientras sea
+    /// necesario.
     fn start_ticks(&self) {
         start_spin(&self.area, &self.phase, &self.tick);
     }
 }
 
+/// Inicia la transición de giro para mostrar el comienzo de una tarea.
 fn start_spin(
     area: &gtk4::DrawingArea,
     phase: &Rc<Cell<f64>>,
@@ -158,9 +174,10 @@ fn start_spin(
     slot.replace(Some(id));
 }
 
+/// Dibuja el indicador con su ángulo actual para comunicar actividad.
 fn draw_spinner(cr: &gtk4::cairo::Context, width: f64, height: f64, seconds: f64) {
-    // A 3x3 grid of pixels breathing in a diagonal wave, one impact colour
-    // per diagonal.
+    // Una cuadrícula de 3x3 píxeles que respira en onda diagonal, un color de
+    // impacto por diagonal.
     const GRID: usize = 3;
     let side = width.min(height);
     let cell = (side / GRID as f64).floor().max(1.0);
@@ -190,12 +207,12 @@ fn draw_spinner(cr: &gtk4::cairo::Context, width: f64, height: f64, seconds: f64
 
 // ──────────────────────────── Particles ────────────────────────────
 
-/// One tile's share of the particles.
+/// La parte de las partículas correspondiente a un mosaico.
 pub struct Burst {
-    /// Tile bounds in the particle layer's coordinates.
+    /// Límites del mosaico en las coordenadas de la capa de partículas.
     pub rect: (f64, f64, f64, f64),
     pub rgb: Rgb,
-    /// Share of everything being cleaned, 0–1: bigger tiles shed more.
+    /// Proporción de todo lo que se limpia, 0–1: los mosaicos más grandes sueltan más.
     pub weight: f64,
 }
 
@@ -203,7 +220,7 @@ struct Particle {
     from: (f64, f64),
     via: (f64, f64),
     to: (f64, f64),
-    /// When it leaves its tile, in seconds since the stream began.
+    /// Cuándo abandona su mosaico, en segundos desde que comenzó el flujo.
     delay: f64,
     duration: f64,
     size: f64,
@@ -211,26 +228,28 @@ struct Particle {
     rgb: Rgb,
 }
 
-/// Particles per second for the whole stream.
+/// Partículas por segundo de todo el flujo.
 const STREAM_RATE: f64 = 70.0;
 
 struct Flock {
     particles: Vec<Particle>,
     emitters: Vec<Burst>,
-    /// New particles keep leaving the tiles while this is set.
+    /// Mientras esté activado, nuevas partículas siguen saliendo de los mosaicos.
     streaming: bool,
-    /// Fractional particles owed to the next frame.
+    /// Partículas fraccionarias pendientes para el siguiente fotograma.
     owed: f64,
     started: Option<f64>,
     now: f64,
-    /// Where the particles land; shock rings ripple there.
+    /// Dónde aterrizan las partículas; allí ondulan los anillos de choque.
     target: (f64, f64),
-    /// When the first particle lands, so the rings start with it.
+    /// Cuándo aterriza la primera partícula, para que los anillos empiecen con ella.
     first_landing: f64,
     rng: Rng,
 }
 
 impl Default for Flock {
+    /// Construye los valores iniciales de este tipo para disponer de una configuración de
+    /// referencia en los efectos de limpieza.
     fn default() -> Self {
         Self {
             particles: Vec::new(),
@@ -247,6 +266,7 @@ impl Default for Flock {
 }
 
 impl Flock {
+    /// Crea partículas del efecto para representar la limpieza de elementos.
     fn spawn(&mut self, burst_index: usize) {
         let burst = &self.emitters[burst_index];
         let (x, y, w, h) = burst.rect;
@@ -278,7 +298,7 @@ impl Flock {
         self.particles.push(particle);
     }
 
-    /// Emit what this frame owes, by tile weight, and drop landed ones.
+    /// Avanza posiciones y estados de partículas para actualizar el efecto en cada fotograma.
     fn step(&mut self, elapsed: f64) {
         if self.streaming && !self.emitters.is_empty() {
             self.owed += STREAM_RATE * elapsed.min(0.1);
@@ -302,7 +322,7 @@ impl Flock {
     }
 }
 
-/// A transparent layer laid over the cleanup card.
+/// Una capa transparente colocada sobre la tarjeta de limpieza.
 #[derive(Clone)]
 pub struct Particles {
     area: gtk4::DrawingArea,
@@ -311,6 +331,8 @@ pub struct Particles {
 }
 
 impl Particles {
+    /// Inicializa el estado y las dependencias de este componente para gestionar los efectos de
+    /// limpieza.
     pub fn new() -> Self {
         let area = gtk4::DrawingArea::new();
         area.set_can_target(false);
@@ -328,12 +350,12 @@ impl Particles {
         }
     }
 
+    /// Devuelve el contenedor visual para integrar este componente en la interfaz.
     pub fn widget(&self) -> &gtk4::DrawingArea {
         &self.area
     }
 
-    /// Keep particles flowing from the tiles into `target` until
-    /// `stop_stream`. Does nothing without animations.
+    /// Inicia una emisión continuada de partículas para acompañar la limpieza en curso.
     pub fn stream(&self, bursts: Vec<Burst>, target: (f64, f64)) {
         if bursts.is_empty() || !adw::is_animations_enabled(&self.area) {
             return;
@@ -377,7 +399,7 @@ impl Particles {
         self.tick.replace(Some(id));
     }
 
-    /// No new particles; those in flight still land.
+    /// Detiene la emisión de nuevas partículas para finalizar el efecto de una operación.
     pub fn stop_stream(&self) {
         let mut flock = self.flock.borrow_mut();
         flock.streaming = false;
@@ -385,6 +407,7 @@ impl Particles {
     }
 }
 
+/// Evalúa una curva de Bézier para calcular trayectorias suaves hacia el destino.
 fn bezier(a: (f64, f64), b: (f64, f64), c: (f64, f64), t: f64) -> (f64, f64) {
     let u = 1.0 - t;
     (
@@ -393,9 +416,10 @@ fn bezier(a: (f64, f64), b: (f64, f64), c: (f64, f64), t: f64) -> (f64, f64) {
     )
 }
 
-/// Electric blue the particles turn into as they reach the bolt.
+/// Azul eléctrico al que se transforman las partículas al acercarse al rayo.
 const SPARK: Rgb = (0.36, 0.72, 1.0);
 
+/// Dibuja las partículas activas para representar el flujo de elementos limpiados.
 fn draw_flock(flock: &Flock, cr: &gtk4::cairo::Context) {
     if flock.particles.is_empty() && !flock.streaming {
         return;
@@ -414,16 +438,16 @@ fn draw_flock(flock: &Flock, cr: &gtk4::cairo::Context) {
         let (x, y) = bezier(p.from, p.via, p.to, e);
         let size = p.size * (1.0 - 0.55 * e);
         let alpha = 1.0 - ((t - 0.88) / 0.12).max(0.0);
-        // The group's colour charges into electric blue on the way in.
+        // El color del grupo se carga en azul eléctrico durante el trayecto.
         let rgb = mix(p.rgb, SPARK, (e * 1.2).min(1.0).powi(2));
-        // A light trail behind it that grows as it speeds up.
+        // Una ligera estela detrás que crece a medida que acelera.
         let (tx, ty) = bezier(p.from, p.via, p.to, ease_in_out((t - 0.07).max(0.0)));
         cr.set_source_rgba(rgb.0, rgb.1, rgb.2, 0.35 * alpha);
         cr.set_line_width(size * 0.9);
         cr.move_to(tx, ty);
         cr.line_to(x, y);
         let _ = cr.stroke();
-        // Soft glow, then the bit itself as a tiny rotated square.
+        // Un brillo suave y, después, el bit en sí como un pequeño cuadrado rotado.
         cr.set_source_rgba(rgb.0, rgb.1, rgb.2, 0.22 * alpha);
         cr.arc(x, y, size * 2.0, 0.0, 2.0 * PI);
         let _ = cr.fill();
@@ -436,8 +460,8 @@ fn draw_flock(flock: &Flock, cr: &gtk4::cairo::Context) {
         let _ = cr.fill();
         cr.restore().ok();
     }
-    // Shock rings ripple out of the bolt while the energy arrives.
-    // While the stream runs they keep coming, one wave after another.
+    // Anillos de choque que emergen del rayo mientras llega la energía.
+    // Mientras el flujo sigue activo no dejan de llegar, una onda tras otra.
     let mut since = now - flock.first_landing;
     if flock.streaming && since > 0.0 {
         since %= 0.84;
@@ -458,10 +482,7 @@ fn draw_flock(flock: &Flock, cr: &gtk4::cairo::Context) {
     }
 }
 
-/// The app's bolt (24×24 icon grid) centred on (cx, cy) at `size`
-/// pixels: a soft drop shadow, a white-to-ice-blue fill and a white edge,
-/// like the app icon. `glow` (0..1) adds a white halo behind it.
-/// The app's bolt as a small icon, for the blue cleaning buttons.
+/// Construye el icono de actividad para identificar visualmente la acción de limpieza.
 pub fn bolt_icon(size: i32) -> gtk4::DrawingArea {
     let bolt = gtk4::DrawingArea::new();
     bolt.set_content_width(size);
@@ -479,6 +500,7 @@ pub fn bolt_icon(size: i32) -> gtk4::DrawingArea {
     bolt
 }
 
+/// Traza el símbolo de actividad para integrarlo en los controles dibujados.
 pub fn draw_bolt(cr: &gtk4::cairo::Context, cx: f64, cy: f64, size: f64, glow: f64) {
     let path = |cr: &gtk4::cairo::Context| {
         cr.move_to(5.22576, 11.3294);
@@ -508,7 +530,7 @@ pub fn draw_bolt(cr: &gtk4::cairo::Context, cx: f64, cy: f64, size: f64, glow: f
     cr.translate(cx - size / 2.0, cy - size / 2.0);
     cr.scale(size / 24.0, size / 24.0);
     cr.set_line_join(gtk4::cairo::LineJoin::Round);
-    // Drop shadow in the icon's deep blue.
+    // Sombra proyectada en el azul profundo del icono.
     cr.save().ok();
     cr.translate(0.0, 0.9);
     path(cr);

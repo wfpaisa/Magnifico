@@ -25,7 +25,7 @@ struct Page {
     widget: gtk4::Box,
     loader: super::scan_loading::ScanLoading,
     subtitle: gtk4::Label,
-    /// Spinner and "Scanning…" above the list while a scan runs.
+    /// Indicador giratorio y «Analizando…» sobre la lista mientras se ejecuta un análisis.
     busy: gtk4::Box,
     busy_label: gtk4::Label,
     busy_spinner: super::cleanup_fx::Spinner,
@@ -52,12 +52,16 @@ struct Page {
 }
 
 impl CleanListPage {
+    /// Devuelve el contenedor visual para integrar este componente en la interfaz.
     pub fn widget(&self) -> &gtk4::Box {
         &self.0.widget
     }
+    /// Consulta si hay una operación activa para impedir que se solapen tareas incompatibles.
     pub fn operation_is_running(&self) -> bool {
         self.0.cleaning.get()
     }
+    /// Inicializa el estado y las dependencias de este componente para gestionar la lista de
+    /// objetivos limpiables.
     pub fn new(kind: CleanPageKind, storage: Arc<Storage>, store: CleanScanStore) -> Self {
         let widget = gtk4::Box::new(gtk4::Orientation::Vertical, 12);
         widget.add_css_class("pc-overview");
@@ -195,12 +199,15 @@ impl CleanListPage {
         page.sync_store();
         page
     }
+    /// Actualiza la vista con el estado disponible para mantener la información mostrada al
+    /// día.
     pub fn refresh(&self) {
         if !self.0.cleaning.get() {
             self.0.store.request(self.0.kind, true);
         }
     }
-    /// Spinner above the list while it scans or a cleanup runs.
+    /// Sincroniza los controles con las operaciones activas para impedir limpiezas
+    /// concurrentes.
     fn sync_busy(&self) {
         let p = &self.0;
         let busy = p.loading.get() || p.cleaning.get();
@@ -212,6 +219,8 @@ impl CleanListPage {
         p.busy.set_visible(busy);
         p.busy_spinner.set_spinning(busy);
     }
+    /// Sincroniza la página con el inventario compartido para reutilizar los resultados del
+    /// análisis.
     fn sync_store(&self) {
         let p = &self.0;
         p.loading.set(p.store.loading(p.kind));
@@ -248,6 +257,8 @@ impl CleanListPage {
             self.update_selection();
         }
     }
+    /// Reconstruye la presentación a partir del estado actual para reflejar los datos
+    /// disponibles.
     fn render(&self) {
         let p = &self.0;
         if !p.widget.is_mapped() {
@@ -313,6 +324,7 @@ impl CleanListPage {
         p.syncing.set(false);
         self.render_rows();
     }
+    /// Regenera las filas visibles para reflejar los filtros y la selección actuales.
     fn render_rows(&self) {
         let p = &self.0;
         let generation = p.generation.get().wrapping_add(1);
@@ -389,8 +401,8 @@ impl CleanListPage {
                 card.description
                     .set_wrap_mode(gtk4::pango::WrapMode::WordChar);
                 card.description.set_max_width_chars(80);
-                // Keep the overview's component but place this list's size and
-                // safety badge together at the trailing edge, as in Purge.
+                // Conserva el componente de la vista general, pero coloca el tamaño y la
+                // insignia de seguridad de esta lista juntos en el borde final, como en Purge.
                 if let Some(content) = card.button.child().and_downcast::<gtk4::Box>() {
                     content.remove(&card.percent);
                     content.remove(&card.size);
@@ -421,6 +433,8 @@ impl CleanListPage {
             }
         });
     }
+    /// Recalcula la selección visible y su espacio para mantener correctos los indicadores y la
+    /// acción de limpieza.
     fn update_selection(&self) {
         let p = &self.0;
         p.list.set_sensitive(!p.loading.get() && !p.cleaning.get());
@@ -473,6 +487,7 @@ impl CleanListPage {
             }));
         }
     }
+    /// Recupera la ventana contenedora para presentar confirmaciones y publicar resultados.
     fn window(&self) -> Option<crate::ui::MainWindow> {
         self.0
             .widget
@@ -480,6 +495,7 @@ impl CleanListPage {
             .and_downcast::<gtk4::Window>()
             .and_downcast::<crate::ui::MainWindow>()
     }
+    /// Revisa la selección y abre su confirmación antes de ejecutar la limpieza.
     fn confirm_clean(&self) {
         if let Some(window) = self.window() {
             if window.operation_is_running() {
@@ -517,6 +533,8 @@ impl CleanListPage {
         );
     }
 }
+/// Selecciona inicialmente solo las cachés consideradas seguras para dejar el resto a revisión
+/// del usuario.
 fn initially_selected(kind: CleanPageKind, item: &CleanItem) -> bool {
     kind == CleanPageKind::AppCaches && item.safety == Safety::Safe
 }
@@ -527,6 +545,8 @@ struct SelectionSummary {
     selected_count: usize,
     selected_bytes: u64,
 }
+/// Calcula los elementos y bytes seleccionados del filtro vigente para que el resumen coincida
+/// con la limpieza.
 fn selection_summary(items: &[(Arc<CleanItem>, bool)], filter: usize) -> SelectionSummary {
     let mut summary = SelectionSummary::default();
     for (item, selected) in items
@@ -543,13 +563,17 @@ fn selection_summary(items: &[(Arc<CleanItem>, bool)], filter: usize) -> Selecti
     summary
 }
 
+/// Evalúa el filtro de la vista para incluir únicamente los elementos que corresponden a la
+/// selección visible.
 fn matches_filter(item: &CleanItem, filter: usize) -> bool {
     filter == 0 || (filter == 1) == (item.safety == Safety::Safe)
 }
+/// Calcula o presenta el tamaño de los datos para informar del espacio que ocupan.
 fn size(bytes: u64) -> String {
     bytesize::ByteSize(bytes).to_string()
 }
 
+/// Resuelve el icono del objetivo para reconocer su aplicación o categoría en la lista.
 fn item_icon(item: &CleanItem) -> gtk4::Box {
     let container = gtk4::Box::new(gtk4::Orientation::Horizontal, 0);
     container.set_valign(gtk4::Align::Center);
@@ -577,6 +601,7 @@ fn item_icon(item: &CleanItem) -> gtk4::Box {
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// Construye un candidato de prueba para verificar los filtros y la selección de limpieza.
     fn item(safety: Safety, bytes: u64) -> Arc<CleanItem> {
         Arc::new(CleanItem {
             key: "generic-cache",
@@ -590,6 +615,7 @@ mod tests {
             command: None,
         })
     }
+    /// Verifica que cambiar el filtro actualiza recuentos, bytes y selección de limpieza.
     #[test]
     fn changing_filter_changes_counts_recoverable_bytes_and_clean_selection() {
         let items = vec![
@@ -625,6 +651,7 @@ mod tests {
             }
         );
     }
+    /// Verifica que solo las cachés seguras de aplicaciones empiezan seleccionadas.
     #[test]
     fn only_safe_app_caches_start_selected() {
         let safe = item(Safety::Safe, 1);

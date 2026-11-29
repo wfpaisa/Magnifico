@@ -11,7 +11,7 @@ use libadwaita::subclass::prelude::*;
 use std::cell::{Cell, RefCell};
 use std::sync::Arc;
 
-/// Navigation items for the sidebar
+/// Elementos de navegación de la barra lateral
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NavItem {
     Dashboard,
@@ -27,6 +27,7 @@ pub enum NavItem {
 }
 
 impl NavItem {
+    /// Selecciona el nombre del icono que representa este elemento en la interfaz.
     pub fn icon_name(&self) -> &'static str {
         match self {
             Self::Dashboard => "pc-view-grid-symbolic",
@@ -42,6 +43,7 @@ impl NavItem {
         }
     }
 
+    /// Proporciona el título visible para identificar este elemento en la interfaz.
     pub fn title(&self) -> &'static str {
         match self {
             Self::Dashboard => "Overview",
@@ -57,6 +59,8 @@ impl NavItem {
         }
     }
 
+    /// Asocia la opción de navegación con su página para seleccionar el contenido
+    /// correspondiente.
     pub fn stack_name(&self) -> &'static str {
         match self {
             Self::Dashboard => "dashboard",
@@ -72,6 +76,7 @@ impl NavItem {
         }
     }
 
+    /// Reúne las variantes disponibles para recorrerlas de forma consistente.
     pub fn all() -> &'static [NavItem] {
         &[
             Self::Dashboard,
@@ -95,9 +100,9 @@ mod imp {
         pub(super) about_page: RefCell<Option<super::super::about_page::AboutPage>>,
         pub shell: RefCell<Option<gtk4::Stack>>,
         pub cleaning: Cell<bool>,
-        /// Removal numbers for the Overview that arrived while the progress
-        /// screen covered it; applied when the page is back on screen so the
-        /// cells fly from where the user is.
+        /// Cifras de eliminación para la vista general que llegaron mientras la pantalla
+        /// de progreso la cubría; se aplican cuando la página vuelve a estar en pantalla
+        /// para que las celdas vuelen desde donde está el usuario.
         pub pending_overview: RefCell<Option<crate::services::removal_update::RemovalUpdate>>,
         pub app_monitor: RefCell<Option<gio::AppInfoMonitor>>,
         pub storage: RefCell<Option<Arc<Storage>>>,
@@ -137,6 +142,8 @@ mod imp {
     }
 
     impl ObjectImpl for MainWindow {
+        /// Completa la inicialización del objeto GTK y conecta su interfaz después de
+        /// construirlo.
         fn constructed(&self) {
             self.parent_constructed();
         }
@@ -157,11 +164,13 @@ glib::wrapper! {
 impl MainWindow {
     const SIDEBAR_EXPANDED_WIDTH: i32 = 260;
 
-    /// Size of the window the first time it opens.
+    /// Tamaño de la ventana la primera vez que se abre.
     const DEFAULT_SIZE: (i32, i32) = (1080, 760);
 
+    /// Inicializa el estado y las dependencias de este componente para gestionar la navegación
+    /// principal.
     pub fn new(app: &crate::application::MagnificoApplication, storage: Arc<Storage>) -> Self {
-        // Reopen at the size the user left the window at.
+        // Reabrir con el tamaño con el que el usuario dejó la ventana.
         let (width, height) = storage
             .get_settings()
             .window_size
@@ -173,7 +182,8 @@ impl MainWindow {
             .map(|m| (m.geometry().width() - 32).max(600))
             .unwrap_or(Self::DEFAULT_SIZE.0);
         let width = width.min(monitor_width);
-        // At least the default height, so every sidebar row fits when the screen allows.
+        // Al menos la altura predeterminada, para que todas las filas de la barra lateral
+        // quepan cuando la pantalla lo permite.
         let monitor_height = gtk4::gdk::Display::default()
             .and_then(|d| d.monitors().item(0))
             .and_downcast::<gtk4::gdk::Monitor>()
@@ -196,23 +206,24 @@ impl MainWindow {
         window
     }
 
+    /// Construye los controles y conecta sus acciones para que la página pueda usarse.
     fn setup_ui(&self) {
         self.imp().clean_pages.borrow_mut().clear();
         let storage = self.imp().storage.borrow().as_ref().unwrap().clone();
 
         let summary = crate::services::scan_cache::snapshot();
         self.imp().summary.replace(summary.clone());
-        // Changing the language rebuilds the pages but keeps the scan stores,
-        // so only the first build measures the disk.
+        // Cambiar el idioma reconstruye las páginas pero conserva los almacenes de
+        // análisis, así que solo la primera construcción mide el disco.
         let first_build = self.imp().clean_store.borrow().is_none();
 
-        // Main horizontal layout: a dark navigation rail and a lighter,
-        // uninterrupted content surface.
+        // Distribución horizontal principal: un raíl de navegación oscuro y una
+        // superficie de contenido más clara e ininterrumpida.
         let main_box = gtk4::Box::new(gtk4::Orientation::Horizontal, 0);
         main_box.add_css_class("background");
         main_box.add_css_class("magnifico-window-layout");
 
-        // === SIDEBAR ===
+        // === BARRA LATERAL ===
         let sidebar_box = self.create_sidebar(&storage);
         if let Some(summary) = &summary {
             for ((item, label), index) in self.imp().optional_sizes.borrow().iter().zip([6, 7]) {
@@ -229,14 +240,14 @@ impl MainWindow {
             }
         }
 
-        // === CONTENT AREA ===
+        // === ÁREA DE CONTENIDO ===
         let content_box = gtk4::Box::new(gtk4::Orientation::Vertical, 0);
         content_box.set_hexpand(true);
         content_box.add_css_class("magnifico-content");
         content_box.add_css_class("magnifico-view");
         content_box.add_css_class("view");
 
-        // Kept for page title updates; not shown.
+        // Se conserva para actualizar el título de la página; no se muestra.
         let title = adw::WindowTitle::new(&crate::i18n::tr("Overview"), "");
         let report_button = gtk4::MenuButton::new();
         report_button.set_child(Some(&crate::ui::icon_image("ui/alert")));
@@ -273,7 +284,8 @@ impl MainWindow {
             }
         });
         report_button.set_popover(Some(&report_popover));
-        // No content header: the cleanup result sits in the sidebar header.
+        // Sin cabecera de contenido: el resultado de limpieza va en la cabecera de la
+        // barra lateral.
         if let Some(top) = sidebar_box
             .first_child()
             .and_downcast::<gtk4::WindowHandle>()
@@ -286,7 +298,7 @@ impl MainWindow {
         self.imp().report_button.replace(Some(report_button));
         self.imp().report_label.replace(Some(report_label));
 
-        // Content stack
+        // Pila de contenido
         let content_stack = gtk4::Stack::new();
         content_stack.set_hhomogeneous(false);
         content_stack.set_transition_type(gtk4::StackTransitionType::Crossfade);
@@ -295,7 +307,7 @@ impl MainWindow {
         content_stack.add_css_class("view");
         content_stack.add_css_class("magnifico-view");
 
-        // Create pages
+        // Crear las páginas
         let dashboard_page = DashboardPage::new(storage.clone());
         let cleanup_log_page = CleanupLogPage::new();
         let review_store = self
@@ -341,9 +353,10 @@ impl MainWindow {
             self.imp().clean_pages.borrow_mut().push(page);
         }
 
-        // Add pages to stack
-        // The rule-based scheduler and safe cleanup share this controller.
-        // Its legacy view stays out of navigation; confirmations belong to the window.
+        // Añadir las páginas a la pila
+        // El planificador por reglas y la limpieza segura comparten este controlador.
+        // Su vista heredada queda fuera de la navegación; las confirmaciones
+        // corresponden a la ventana.
         dashboard_page.set_visible(false);
         main_box.append(&dashboard_page);
         let weak = self.downgrade();
@@ -371,7 +384,7 @@ impl MainWindow {
             flights.clone(),
             first_build,
         );
-        // Cleaned cells fly to the sidebar's Trash button.
+        // Las celdas limpiadas vuelan hacia el botón de papelera de la barra lateral.
         if let Some(trash) = self
             .imp()
             .trash_label
@@ -384,8 +397,8 @@ impl MainWindow {
         content_stack.add_named(&overview.widget, Some(NavItem::Dashboard.stack_name()));
         content_stack.set_visible_child_name(NavItem::Dashboard.stack_name());
         self.imp().overview_page.replace(Some(overview));
-        // This page is deliberately absent from NavItem::all(), so it can be
-        // opened after a cleanup without appearing in the sidebar.
+        // Esta página está deliberadamente ausente de NavItem::all(), para poder
+        // abrirla tras una limpieza sin que aparezca en la barra lateral.
         let about = super::about_page::AboutPage::new();
         content_stack.add_named(&about.widget, Some("about"));
         self.imp().about_page.replace(Some(about));
@@ -398,7 +411,8 @@ impl MainWindow {
             &storage_analyzer_page,
             Some(NavItem::StorageAnalyzer.stack_name()),
         );
-        // AI Models and Games: their sidebar rows appear only when something is found.
+        // Modelos de IA y Juegos: sus filas de la barra lateral solo aparecen cuando se
+        // encuentra algo.
         for spec in [
             &super::review_items_page::MODELS,
             &super::review_items_page::GAMES,
@@ -436,7 +450,7 @@ impl MainWindow {
             Some(NavItem::LargeFiles.stack_name()),
         );
         content_stack.add_named(&settings_page, Some(NavItem::Settings.stack_name()));
-        // Every category page shows the disk map with its own cells in colour.
+        // Cada página de categoría muestra el mapa del disco con sus propias celdas en color.
         if let Some(overview) = self.imp().overview_page.borrow().as_ref() {
             for (name, category) in [
                 (NavItem::Browsers, 0),
@@ -454,8 +468,8 @@ impl MainWindow {
             }
         }
 
-        // A slim strip above each page: window buttons at the end, and the
-        // rest moves the window, as a header would.
+        // Una franja fina sobre cada página: los botones de ventana al final, y el
+        // resto la arrastra, como haría una cabecera.
         let controls = gtk4::WindowControls::new(gtk4::PackType::End);
         controls.set_decoration_layout(Some(&window_buttons_layout()));
         controls.set_halign(gtk4::Align::End);
@@ -467,11 +481,11 @@ impl MainWindow {
         content_stack.set_vexpand(true);
         content_box.append(&content_stack);
 
-        // Assemble main layout
+        // Ensamblar la distribución principal
         main_box.append(&sidebar_box);
         main_box.append(&content_box);
 
-        // Store references
+        // Guardar referencias
         self.imp().sidebar_box.replace(Some(sidebar_box));
         self.imp()
             .content_stack
@@ -483,7 +497,7 @@ impl MainWindow {
             .replace(Some(storage_analyzer_page));
         self.imp().content_title.replace(Some(title.clone()));
 
-        // Handle navigation
+        // Gestionar la navegación
         let sidebar_list = self.imp().sidebar_list.borrow().clone();
         if let Some(list) = sidebar_list {
             let stack = content_stack.clone();
@@ -506,11 +520,11 @@ impl MainWindow {
                         title_widget.set_title(&crate::i18n::tr(nav_item.title()));
                         title_widget.set_visible(false);
 
-                        // When returning to the Dashboard, re-read storage so
-                        // the enabled-targets count and the Clean button state
-                        // reflect any rule toggles the user made on other
-                        // pages. Without this the dashboard shows stale data
-                        // and the Clean button can stay disabled.
+                        // Al volver al Panel, releer el almacenamiento para que el recuento
+                        // de objetivos activados y el estado del botón de limpieza reflejen
+                        // los cambios de reglas que el usuario haya hecho en otras páginas.
+                        // Sin esto, el panel muestra datos obsoletos y el botón de limpieza
+                        // puede quedar desactivado.
                         if nav_item == NavItem::Dashboard {
                             window.refresh_dashboard();
                         }
@@ -521,7 +535,7 @@ impl MainWindow {
 
         let shell = gtk4::Stack::new();
         shell.add_named(&main_box, Some("main"));
-        // The flight layer paints over everything, sidebar included.
+        // La capa de vuelo pinta sobre todo, barra lateral incluida.
         let overlay = gtk4::Overlay::new();
         overlay.set_child(Some(&shell));
         overlay.add_overlay(flights.widget());
@@ -530,6 +544,8 @@ impl MainWindow {
         crate::i18n::translate_widget_tree(&main_box);
     }
 
+    /// Construye la navegación y los indicadores laterales para acceder a las secciones de la
+    /// aplicación.
     fn create_sidebar(&self, _storage: &Arc<Storage>) -> gtk4::Box {
         use crate::i18n::tr;
         self.imp().sidebar_spinners.borrow_mut().clear();
@@ -538,8 +554,8 @@ impl MainWindow {
         sidebar.set_hexpand(false);
         sidebar.add_css_class("magnifico-sidebar");
         sidebar.add_css_class("pc-sidebar");
-        // Top row: logo and name (window buttons live above the page), and
-        // the cleanup-result button at the end. Dragging it moves the window.
+        // Fila superior: logo y nombre (los botones de ventana viven sobre la página) y
+        // el botón de resultado de limpieza al final. Arrastrarla mueve la ventana.
         let top = gtk4::Box::new(gtk4::Orientation::Horizontal, 0);
         top.add_css_class("pc-sidebar-top");
         let header = gtk4::WindowHandle::new();
@@ -553,7 +569,7 @@ impl MainWindow {
         let name = gtk4::Label::new(Some(crate::APP_NAME));
         name.add_css_class("pc-row-title");
         brand.append(&name);
-        // Clicking the logo or name goes back to the Overview.
+        // Pulsar el logo o el nombre vuelve a la vista general.
         brand.set_cursor_from_name(Some("pointer"));
         let home = gtk4::GestureClick::new();
         let weak = self.downgrade();
@@ -692,8 +708,10 @@ impl MainWindow {
         sidebar
     }
 
+    /// Conecta las acciones de ventana y sus atajos para centralizar la navegación y la
+    /// limpieza.
     fn setup_actions(&self) {
-        // Refresh action
+        // Acción de actualizar
         let refresh_action = gio::ActionEntry::builder("refresh")
             .activate(|window: &Self, _, _| {
                 window.request_scan();
@@ -723,6 +741,8 @@ impl MainWindow {
         self.add_action_entries([refresh_action, clean_action, review_action, about_action]);
     }
 
+    /// Observa los cambios del inventario de aplicaciones para mantener la navegación y las
+    /// vistas sincronizadas.
     fn watch_deleted_apps(&self) {
         use std::{collections::HashSet, rc::Rc};
         let previous = Rc::new(RefCell::new(None::<HashSet<String>>));
@@ -792,7 +812,7 @@ impl MainWindow {
         self.imp().app_monitor.replace(Some(monitor));
     }
 
-    /// Show the AI Models and Games rows only when their scan found something.
+    /// Muestra las secciones de juegos y modelos solo cuando sus análisis encuentran contenido.
     fn sync_optional_rows(&self, store: &super::review_scan_store::ReviewScanStore) {
         let rows = self.imp().nav_rows.borrow();
         for (item, label) in self.imp().optional_sizes.borrow().iter() {
@@ -815,6 +835,8 @@ impl MainWindow {
         }
     }
 
+    /// Sincroniza los indicadores laterales con los análisis pendientes para mostrar qué
+    /// categorías siguen cargando.
     pub(crate) fn sync_sidebar_spinners(&self) {
         use super::review_scan_store::Kind;
         use crate::services::clean_sources::CleanPageKind;
@@ -859,16 +881,20 @@ impl MainWindow {
         }
     }
 
+    /// Persiste el resumen actual para recuperar sus cifras al volver a abrir la aplicación.
     pub fn save_scan_summary(&self) {
         if let Some(overview) = self.imp().overview_page.borrow().as_ref() {
             overview.save_summary();
         }
     }
 
+    /// Marca el inicio de limpieza para coordinar la navegación y sus efectos visuales.
     pub fn begin_cleaning(&self) {
         self.imp().cleaning.set(true);
     }
 
+    /// Finaliza el estado de limpieza y aplica las actualizaciones pendientes al volver a
+    /// mostrar las páginas.
     pub fn finish_cleaning(&self) {
         self.imp().cleaning.set(false);
         if let Some(shell) = self.imp().shell.borrow().as_ref() {
@@ -877,8 +903,8 @@ impl MainWindow {
                 shell.remove(&child);
             }
         }
-        // Stay on the page the user was on; once it is on screen again the
-        // category's own map sends its cells to the Trash.
+        // Quedarse en la página en la que estaba el usuario; en cuanto vuelva a estar
+        // en pantalla, el mapa de la propia categoría envía sus celdas a la papelera.
         if let Some(update) = self.imp().pending_overview.borrow_mut().take() {
             let weak = self.downgrade();
             glib::timeout_add_local_once(std::time::Duration::from_millis(150), move || {
@@ -891,13 +917,15 @@ impl MainWindow {
         }
     }
 
+    /// Actualiza el controlador de limpieza para reflejar el estado compartido de la ventana.
     pub fn refresh_dashboard(&self) {
         if let Some(dashboard) = self.imp().dashboard_page.borrow().as_ref() {
             dashboard.refresh();
         }
     }
 
-    /// Publish successful removals everywhere without starting any scan.
+    /// Distribuye las eliminaciones confirmadas a todos los inventarios y resúmenes sin iniciar
+    /// nuevos análisis.
     pub async fn apply_removed(&self, update: crate::services::removal_update::RemovalUpdate) {
         let update = Arc::new(update);
         if let Some(overview) = self.imp().overview_page.borrow().as_ref() {
@@ -928,12 +956,15 @@ impl MainWindow {
         self.refresh_dashboard();
     }
 
+    /// Actualiza el espacio y los indicadores tras vaciar la papelera para reflejar su
+    /// contenido restante.
     pub fn apply_emptied_trash(&self, bytes: u64, remaining: u64) {
         if let Some(overview) = self.imp().overview_page.borrow().as_ref() {
             overview.empty_trash(bytes, remaining);
         }
     }
 
+    /// Guarda los datos del resultado para presentar un informe de limpieza coherente.
     pub fn set_cleanup_log(
         &self,
         clean_result: &crate::models::CleanResult,
@@ -960,6 +991,7 @@ impl MainWindow {
         }
     }
 
+    /// Registra el informe de limpieza para mantener su resultado disponible en la ventana.
     pub fn record_cleanup_report(&self, text: &str) {
         if let Some(about) = self.imp().about_page.borrow().as_ref() {
             about.record(format!(
@@ -970,12 +1002,15 @@ impl MainWindow {
         }
     }
 
+    /// Añade una entrada al historial para conservar el contexto de las operaciones realizadas.
     pub fn append_cleanup_history(&self, text: &str) {
         if let Some(about) = self.imp().about_page.borrow().as_ref() {
             about.append_latest(text);
         }
     }
 
+    /// Presenta el informe y su nivel de advertencia para comunicar el resultado de la
+    /// operación.
     pub fn show_cleanup_report(&self, text: &str, warning: bool) {
         if let Some(label) = self.imp().report_label.borrow().as_ref() {
             label.set_text(text);
@@ -987,10 +1022,8 @@ impl MainWindow {
         }
     }
 
-    /// A cleanup the safety limits stopped: say so in a dialog, with a way
-    /// to the Settings where the limits live.
-    /// With `allow`, an extra "Allow" button runs it: the cleanup again
-    /// without the limits, for this time only.
+    /// Explica el límite de seguridad alcanzado y ofrece abrir los ajustes; si hay una acción
+    /// de autorización, permite omitir el límite una sola vez.
     pub fn show_blocked_dialog(&self, reason: &str, allow: Option<Box<dyn Fn()>>) {
         let tr = crate::i18n::tr;
         let dialog =
@@ -1019,7 +1052,8 @@ impl MainWindow {
         dialog.present();
     }
 
-    /// Select the sidebar page with this stack name, as a click would.
+    /// Selecciona una página por su nombre de pila para reproducir la navegación de la barra
+    /// lateral.
     pub fn navigate_to_page(&self, stack_name: &str) {
         if stack_name == "applications" || stack_name == "applications-leftovers" {
             if let Some(page) = self.imp().uninstaller_page.borrow().as_ref() {
@@ -1051,11 +1085,13 @@ impl MainWindow {
         }
     }
 
+    /// Abre el controlador de limpieza para atender las acciones que requieren esa vista.
     pub fn navigate_to_dashboard(&self) {
         self.navigate_to_page(NavItem::Dashboard.stack_name());
     }
 
-    /// Refresh the Overview readings (Ctrl+Shift+R).
+    /// Solicita actualizar las mediciones del resumen para atender el atajo de análisis de la
+    /// ventana.
     pub fn request_scan(&self) {
         if self.imp().cleaning.get() {
             return;
@@ -1066,6 +1102,7 @@ impl MainWindow {
         }
     }
 
+    /// Abre la revisión de objetivos para que el usuario decida qué se limpiará.
     fn review_cleanup(&self) {
         if self.operation_is_running() || self.imp().reviewing.get() {
             return;
@@ -1088,6 +1125,8 @@ impl MainWindow {
         });
     }
 
+    /// Despacha la limpieza al controlador adecuado para usar la selección y las comprobaciones
+    /// vigentes.
     pub fn request_clean(&self) {
         if self.operation_is_running() {
             self.show_operation_running_dialog();
@@ -1099,6 +1138,8 @@ impl MainWindow {
         }
     }
 
+    /// Intenta ejecutar una limpieza programada mediante el controlador y comunica si pudo
+    /// iniciarse.
     pub fn request_scheduled_clean(&self) -> bool {
         if self.operation_is_running() {
             return false;
@@ -1111,6 +1152,7 @@ impl MainWindow {
             .unwrap_or(false)
     }
 
+    /// Consulta si hay una operación activa para impedir que se solapen tareas incompatibles.
     pub fn operation_is_running(&self) -> bool {
         self.imp().cleaning.get()
             || self.imp().reviewing.get()
@@ -1119,6 +1161,8 @@ impl MainWindow {
             || self.system_operation_is_running()
     }
 
+    /// Consulta el controlador de limpieza para impedir operaciones concurrentes desde otras
+    /// páginas.
     pub fn dashboard_operation_is_running(&self) -> bool {
         self.imp()
             .dashboard_page
@@ -1128,6 +1172,8 @@ impl MainWindow {
             .unwrap_or(false)
     }
 
+    /// Consulta el analizador de almacenamiento para evitar acciones incompatibles durante su
+    /// trabajo.
     pub fn storage_analyzer_operation_is_running(&self) -> bool {
         self.imp()
             .storage_analyzer_page
@@ -1137,6 +1183,7 @@ impl MainWindow {
             .unwrap_or(false)
     }
 
+    /// Consulta las operaciones del sistema para coordinar su exclusión con el resto de tareas.
     pub fn system_operation_is_running(&self) -> bool {
         self.imp()
             .clean_pages
@@ -1145,6 +1192,7 @@ impl MainWindow {
             .any(|p| p.operation_is_running())
     }
 
+    /// Informa de la operación en curso para explicar por qué no puede iniciarse otra.
     pub fn show_operation_running_dialog(&self) {
         if self.imp().cleaning.get() {
             let dialog = super::dialogs::message_dialog(
@@ -1167,14 +1215,20 @@ impl MainWindow {
         }
     }
 
+    /// Abre las preferencias para permitir corregir las opciones relacionadas con una
+    /// operación.
     pub fn navigate_to_settings(&self) {
         self.navigate_to_page(NavItem::Settings.stack_name());
     }
 
+    /// Devuelve el almacenamiento de la ventana para compartir preferencias y reglas entre
+    /// páginas.
     pub fn storage(&self) -> Option<Arc<Storage>> {
         self.imp().storage.borrow().as_ref().cloned()
     }
 
+    /// Aplica las preferencias de apariencia a la ventana para reflejar los cambios sin
+    /// reiniciar.
     pub fn sync_theme_preferences(&self) {
         theme::sync_runtime_classes(self);
 
@@ -1183,8 +1237,8 @@ impl MainWindow {
         }
     }
 
-    /// Rebuild the page tree so changing away from an already translated
-    /// language always starts from the canonical English source strings.
+    /// Reconstruye las páginas desde sus textos originales para cambiar de idioma sin traducir
+    /// sobre una traducción anterior.
     pub fn reload_translations(&self) {
         if self.operation_is_running() {
             self.show_operation_running_dialog();
@@ -1198,10 +1252,13 @@ impl MainWindow {
 #[cfg(test)]
 mod layout_tests {
     use super::*;
+    /// Verifica que las páginas en español mantienen el ancho mínimo de ventana por debajo de
+    /// mil píxeles.
     #[test]
     #[ignore = "Requires a GTK display; run with GDK_BACKEND=x11 and --ignored"]
     fn spanish_pages_keep_window_minimum_under_1000() {
-        // A subprocess isolates locale, GTK and storage from the parallel tests.
+        // Un subproceso aísla la configuración regional, GTK y el almacenamiento de las
+        // pruebas en paralelo.
         if std::env::var_os("MAGNIFICO_LAYOUT_FIXTURE").is_none() {
             let home = tempfile::tempdir().unwrap();
             let out = std::process::Command::new(std::env::current_exe().unwrap())
@@ -1305,9 +1362,8 @@ mod layout_tests {
     }
 }
 
-/// The system's window buttons, all on the start side so they sit at the top
-/// of the sidebar. Buttons that were on the end side are mirrored, keeping
-/// close at the outer edge.
+/// Reordena los botones del sistema al inicio de la barra lateral y conserva el cierre en el
+/// borde exterior.
 fn window_buttons_layout() -> String {
     let layout = gtk4::Settings::default()
         .and_then(|s| s.gtk_decoration_layout())
@@ -1316,8 +1372,8 @@ fn window_buttons_layout() -> String {
     decoration_layout_at_end(&layout)
 }
 
-/// Window buttons only, all on the end side; buttons the system puts at the
-/// start are mirrored so close stays on the outer edge.
+/// Lleva los botones de ventana al extremo final y refleja los del inicio para mantener el
+/// cierre en el borde exterior.
 fn decoration_layout_at_end(layout: &str) -> String {
     let (start, end) = layout.split_once(':').unwrap_or((layout, ""));
     let keep = |side: &str| {
@@ -1334,6 +1390,7 @@ fn decoration_layout_at_end(layout: &str) -> String {
 
 #[cfg(test)]
 mod decoration_tests {
+    /// Verifica que los botones de ventana se ordenan al extremo previsto sin incorporar menús.
     #[test]
     fn window_buttons_go_to_the_end_without_menus() {
         assert_eq!(

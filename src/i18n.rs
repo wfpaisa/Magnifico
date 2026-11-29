@@ -12,10 +12,11 @@ static SPANISH: Lazy<HashMap<String, String>> = Lazy::new(|| parse_po(include_st
 static GERMAN: Lazy<HashMap<String, String>> = Lazy::new(|| parse_po(include_str!("../po/de.po")));
 static FRENCH: Lazy<HashMap<String, String>> = Lazy::new(|| parse_po(include_str!("../po/fr.po")));
 
-// Stores the resolved language, so `Automatic` never needs to inspect the
-// environment while widgets are being built.
+// Guarda el idioma resuelto, para que `Automatic` nunca tenga que inspeccionar
+// el entorno mientras se construyen los controles.
 static CURRENT_LANGUAGE: AtomicU8 = AtomicU8::new(AppLanguage::English as u8);
 
+/// Cambia el idioma activo para aplicar la preferencia de traducción de la interfaz.
 pub fn set_language(language: AppLanguage) {
     let resolved = match language {
         AppLanguage::Automatic => automatic_language(),
@@ -24,6 +25,7 @@ pub fn set_language(language: AppLanguage) {
     CURRENT_LANGUAGE.store(resolved as u8, Ordering::Relaxed);
 }
 
+/// Consulta el idioma activo para mantener coherentes las traducciones de la sesión.
 pub fn current_language() -> AppLanguage {
     match CURRENT_LANGUAGE.load(Ordering::Relaxed) {
         value if value == AppLanguage::Greek as u8 => AppLanguage::Greek,
@@ -35,8 +37,7 @@ pub fn current_language() -> AppLanguage {
     }
 }
 
-/// Whole number with thousands separators for the current language:
-/// 357963 → "357.963" in Spanish, "357,963" in English.
+/// Formatea cantidades con separadores de miles para facilitar su lectura en el idioma actual.
 pub fn format_count(value: usize) -> String {
     let separator = match current_language() {
         AppLanguage::English => ',',
@@ -46,6 +47,7 @@ pub fn format_count(value: usize) -> String {
     group_digits(value, separator)
 }
 
+/// Agrupa los dígitos de una cantidad para construir su representación con separadores.
 fn group_digits(value: usize, separator: char) -> String {
     let digits = value.to_string();
     let mut out = String::with_capacity(digits.len() + digits.len() / 3);
@@ -58,10 +60,12 @@ fn group_digits(value: usize, separator: char) -> String {
     out
 }
 
+/// Traduce una cadena del catálogo y conserva el texto de origen cuando no hay traducción.
 pub fn tr(source: &str) -> String {
     translation(source).unwrap_or_else(|| source.to_string())
 }
 
+/// Busca una entrada en el catálogo activo para resolver el texto traducido.
 fn translation(source: &str) -> Option<String> {
     let catalog = match current_language() {
         AppLanguage::Greek => Some(&*GREEK),
@@ -78,6 +82,8 @@ fn translation(source: &str) -> Option<String> {
         .cloned()
 }
 
+/// Traduce una plantilla y sustituye sus argumentos para presentar mensajes con valores
+/// dinámicos.
 pub fn tr_args(source: &str, replacements: &[(&str, &str)]) -> String {
     replacements
         .iter()
@@ -86,14 +92,12 @@ pub fn tr_args(source: &str, replacements: &[(&str, &str)]) -> String {
         })
 }
 
-/// Translate the text-bearing widgets in an already constructed widget tree.
-///
-/// Keeping English strings in the Rust UI code makes English the reliable
-/// fallback, while embedded PO catalogs provide the selected translation.
+/// Recorre los controles descendientes para aplicar el idioma a toda una vista.
 pub fn translate_widget_tree(root: &impl IsA<gtk4::Widget>) {
     translate_widget(root.as_ref());
 }
 
+/// Traduce los textos del control compatible para actualizar su presentación.
 fn translate_widget(widget: &gtk4::Widget) {
     if let Some(group) = widget.downcast_ref::<adw::PreferencesGroup>() {
         if let Some(title) = translation(group.title().as_str()) {
@@ -152,6 +156,7 @@ fn translate_widget(widget: &gtk4::Widget) {
     }
 }
 
+/// Deduce el idioma del entorno para elegir la traducción cuando la preferencia es automática.
 fn automatic_language() -> AppLanguage {
     ["LANGUAGE", "LC_ALL", "LC_MESSAGES", "LANG"]
         .iter()
@@ -160,6 +165,7 @@ fn automatic_language() -> AppLanguage {
         .unwrap_or(AppLanguage::English)
 }
 
+/// Normaliza el identificador regional de Linux para asociarlo a un idioma disponible.
 fn language_from_locale(locale: &str) -> Option<AppLanguage> {
     let code = locale
         .split(':')
@@ -181,6 +187,7 @@ fn language_from_locale(locale: &str) -> Option<AppLanguage> {
     }
 }
 
+/// Lee entradas simples y multilínea del catálogo PO para construir la tabla de traducciones.
 fn parse_po(source: &str) -> HashMap<String, String> {
     #[derive(Clone, Copy)]
     enum Field {
@@ -189,10 +196,12 @@ fn parse_po(source: &str) -> HashMap<String, String> {
         Translation,
     }
 
+    /// Decodifica el contenido entre comillas del catálogo para recuperar su texto y escapes.
     fn quoted(value: &str) -> String {
         serde_json::from_str::<String>(value.trim()).unwrap_or_default()
     }
 
+    /// Guarda el texto de origen del control para permitir futuras actualizaciones de idioma.
     fn save(catalog: &mut HashMap<String, String>, id: &mut String, translation: &mut String) {
         if !id.is_empty() && !translation.is_empty() {
             catalog.insert(std::mem::take(id), std::mem::take(translation));
@@ -232,6 +241,7 @@ fn parse_po(source: &str) -> HashMap<String, String> {
 mod tests {
     use super::*;
 
+    /// Verifica que las cantidades incluyen los separadores de miles esperados.
     #[test]
     fn counts_get_thousands_separators() {
         assert_eq!(group_digits(357963, '.'), "357.963");
@@ -240,6 +250,7 @@ mod tests {
         assert_eq!(group_digits(0, '.'), "0");
     }
 
+    /// Verifica que la detección de idioma acepta formatos regionales habituales de Linux.
     #[test]
     fn locale_detection_accepts_common_linux_formats() {
         assert_eq!(
@@ -251,10 +262,12 @@ mod tests {
         assert_eq!(language_from_locale("ja_JP.UTF-8"), None);
     }
 
+    /// Verifica que cada idioma de interfaz cubre todo el catálogo de la plantilla.
     #[test]
     fn every_interface_language_translates_the_whole_template() {
-        // Template entries have empty translations, which the parser drops,
-        // so give each one a placeholder to collect the message IDs.
+        // Las entradas de la plantilla tienen traducciones vacías, que el lector
+        // descarta, así que dales un marcador para recoger los identificadores de
+        // mensaje.
         let template = include_str!("../po/magnifico.pot").replace("msgstr \"\"", "msgstr \"x\"");
         let ids: Vec<String> = parse_po(&template).into_keys().collect();
         assert!(ids.len() > 100, "template parsed suspiciously few entries");
@@ -273,6 +286,7 @@ mod tests {
         }
     }
 
+    /// Verifica que cada idioma incluye las explicaciones de las cachés.
     #[test]
     fn every_language_translates_cache_explanations() {
         for catalog in [&*GREEK, &*ITALIAN, &*SPANISH, &*GERMAN, &*FRENCH] {
@@ -283,6 +297,7 @@ mod tests {
         }
     }
 
+    /// Verifica que el lector PO admite valores de una línea y multilínea.
     #[test]
     fn po_parser_reads_single_and_multiline_values() {
         let catalog = parse_po("msgid \"Hello\"\nmsgstr \"Bonjour\"\n\nmsgid \"Long \"\n\"text\"\nmsgstr \"Texte \"\n\"long\"\n");

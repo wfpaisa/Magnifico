@@ -1,33 +1,33 @@
-//! Shared helpers for transient windows.
+//! Utilidades compartidas para ventanas transitorias.
 //!
-//! `AdwMessageDialog` sizes its body label to its full natural height. A long
-//! cleanup summary (for example the output of `journalctl --vacuum-time`) can
-//! therefore produce a dialog thousands of pixels tall, placing the response
-//! buttons outside the screen. These helpers keep dialog bodies scrollable and
-//! bounded by the application window, and apply the same runtime theme classes
-//! to every popup so transient surfaces match the main content pane.
+//! `AdwMessageDialog` ajusta su etiqueta de cuerpo a su altura natural completa. Un
+//! resumen de limpieza largo (por ejemplo, la salida de `journalctl --vacuum-time`)
+//! puede producir, por tanto, un diálogo de miles de píxeles de alto, dejando los
+//! botones de respuesta fuera de la pantalla. Estas utilidades mantienen los cuerpos
+//! de los diálogos desplazables y acotados por la ventana de la aplicación, y aplican
+//! las mismas clases de tema en tiempo de ejecución a cada ventana emergente para que
+//! las superficies transitorias coincidan con el panel principal de contenido.
 
 use gtk4::prelude::*;
 use libadwaita as adw;
 use libadwaita::prelude::*;
 
-/// Height of a dialog body is capped relative to the parent window. The
-/// reserve covers the heading, response buttons, and dialog padding.
+/// El alto del cuerpo de un diálogo se limita en función de la ventana padre. La
+/// reserva cubre el encabezado, los botones de respuesta y el relleno del diálogo.
 const DIALOG_VERTICAL_RESERVE: i32 = 260;
 const MIN_BODY_HEIGHT: i32 = 120;
 const MAX_BODY_HEIGHT: i32 = 480;
 const MIN_BODY_WIDTH: i32 = 360;
 
-/// Mark a window as a Magnífico popup and apply the current light/dark,
-/// contrast, and motion classes to it.
+/// Ajusta las propiedades compartidas de los diálogos para mantenerlos utilizables junto a la
+/// ventana principal.
 pub fn prepare_window(window: &impl IsA<gtk4::Window>) {
     let window = window.as_ref();
     window.add_css_class("magnifico-dialog");
     crate::theme::sync_runtime_classes(window);
 }
 
-/// Maximum height for a scrollable dialog body, derived from the application
-/// window so the dialog never grows taller than the window it belongs to.
+/// Calcula el alto máximo del contenido para que los diálogos quepan en pantallas pequeñas.
 pub fn body_max_height(parent: Option<&gtk4::Window>) -> i32 {
     let parent_height = parent
         .map(|window| window.height())
@@ -37,8 +37,8 @@ pub fn body_max_height(parent: Option<&gtk4::Window>) -> i32 {
     (parent_height - DIALOG_VERTICAL_RESERVE).clamp(MIN_BODY_HEIGHT, MAX_BODY_HEIGHT)
 }
 
-/// Wrap a widget in a vertically scrolling region bounded by the parent
-/// window's height.
+/// Envuelve el contenido en desplazamiento para permitir revisar mensajes más altos que la
+/// ventana.
 pub fn scrollable_content(
     parent: Option<&gtk4::Window>,
     content: &impl IsA<gtk4::Widget>,
@@ -52,13 +52,14 @@ pub fn scrollable_content(
         .child(content)
         .build();
     scrolled.add_css_class("dialog-scroll");
-    // Keep the vertical scrollbar in its own gutter instead of fading it as an
-    // overlay indicator, so a long dialog body is always visibly scrollable.
+    // Mantener la barra de desplazamiento vertical en su propio canal en lugar de
+    // desvanecerla como indicador superpuesto, para que un cuerpo de diálogo largo
+    // siempre se vea claramente desplazable.
     scrolled.set_overlay_scrolling(false);
     scrolled
 }
 
-/// Build a scrollable text body for a message dialog.
+/// Construye un cuerpo desplazable para presentar texto extenso sin desbordar el diálogo.
 pub fn scrollable_body(parent: Option<&gtk4::Window>, text: &str) -> gtk4::ScrolledWindow {
     let label = gtk4::Label::builder()
         .label(text)
@@ -76,11 +77,8 @@ pub fn scrollable_body(parent: Option<&gtk4::Window>, text: &str) -> gtk4::Scrol
     scrolled
 }
 
-/// Create a message dialog whose body always lives in a scrollable region.
-///
-/// Short bodies keep their natural height through
-/// `propagate-natural-height`; long bodies stop at the window-relative cap and
-/// show a vertical scrollbar instead of pushing the buttons off-screen.
+/// Crea un diálogo de mensaje con el contenido preparado para comunicar información de forma
+/// consistente.
 pub fn message_dialog(
     parent: Option<&gtk4::Window>,
     heading: &str,

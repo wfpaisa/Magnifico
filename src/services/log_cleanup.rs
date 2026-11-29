@@ -1,6 +1,8 @@
 use std::path::PathBuf;
 use std::process::Command;
 
+/// Elige el primer ejecutable que sea un archivo existente para localizar herramientas del
+/// sistema.
 fn first_existing(candidates: &[&str]) -> Option<PathBuf> {
     candidates
         .iter()
@@ -8,18 +10,22 @@ fn first_existing(candidates: &[&str]) -> Option<PathBuf> {
         .find(|path| path.is_file())
 }
 
+/// Localiza las herramientas del diario y de autorización para saber si puede ofrecerse su
+/// limpieza.
 fn journal_tools() -> Option<(PathBuf, PathBuf)> {
     let pkexec = first_existing(&["/usr/bin/pkexec", "/bin/pkexec"])?;
     let journalctl = first_existing(&["/usr/bin/journalctl", "/bin/journalctl"])?;
     Some((pkexec, journalctl))
 }
 
+/// Comprueba la disponibilidad de herramientas antes de ofrecer la limpieza del diario del
+/// sistema.
 pub fn system_journal_available() -> bool {
     journal_tools().is_some()
 }
 
-/// Total readable journal storage, including active journals. Vacuuming only
-/// removes eligible archives, so this is reviewable usage rather than a promise.
+/// Mide el diario legible, incluidos los archivos activos; informa del uso revisable, no
+/// garantiza cuánto liberará el vaciado.
 pub(crate) fn system_journal_size(cancel: &std::sync::atomic::AtomicBool) -> u64 {
     use std::sync::atomic::Ordering;
     let mut size = 0;
@@ -40,9 +46,8 @@ pub(crate) fn system_journal_size(cancel: &std::sync::atomic::AtomicBool) -> u64
     size
 }
 
-/// Vacuum archived systemd journal files through PolicyKit. `journalctl`
-/// preserves the active journal and applies the requested age cutoff itself;
-/// Magnífico never removes files directly from `/var/log`.
+/// Solicita autorización mediante PolicyKit y delega en journalctl la retirada de archivos
+/// archivados según su antigüedad; conserva el diario activo.
 pub fn vacuum_system_journal(retention_days: u32) -> Result<String, String> {
     let (pkexec, journalctl) = journal_tools().ok_or_else(|| {
         "System journal cleanup requires pkexec and journalctl on the host".to_string()
@@ -79,6 +84,7 @@ pub fn vacuum_system_journal(retention_days: u32) -> Result<String, String> {
 mod tests {
     use super::*;
 
+    /// Verifica que la búsqueda de herramientas omite las rutas inexistentes.
     #[test]
     fn first_existing_ignores_missing_candidates() {
         assert_eq!(
@@ -87,6 +93,7 @@ mod tests {
         );
     }
 
+    /// Verifica que las herramientas detectadas deben ser archivos regulares.
     #[test]
     fn paths_must_point_to_regular_files() {
         assert_eq!(

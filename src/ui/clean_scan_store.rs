@@ -1,5 +1,5 @@
-//! One in-memory inventory shared by Overview, sidebar and clean pages.
-//! Only explicit scan actions replace a completed inventory.
+//! Un inventario en memoria compartido por el resumen, la barra lateral y las páginas de
+//! limpieza. Solo las acciones de análisis explícitas sustituyen un inventario completado.
 use crate::{
     services::clean_sources::{self, CleanItem, CleanPageKind},
     services::removal_update::RemovalUpdate,
@@ -22,7 +22,7 @@ struct Slot {
     items: Option<Inventory>,
     loading: bool,
     revision: u64,
-    /// Settings revision the items were scanned with.
+    /// Revisión de preferencias con la que se analizaron los elementos.
     settings: u64,
     pending: RemovalUpdate,
 }
@@ -36,6 +36,7 @@ struct State {
     cancel: Arc<AtomicBool>,
 }
 impl Drop for State {
+    /// Libera los recursos asociados al valor para no dejar trabajo ni permisos retenidos.
     fn drop(&mut self) {
         self.cancel.store(true, Ordering::Relaxed);
     }
@@ -45,14 +46,19 @@ pub struct CleanScanStore(Rc<State>);
 #[derive(Clone)]
 pub struct WeakCleanScanStore(std::rc::Weak<State>);
 impl WeakCleanScanStore {
+    /// Recupera el componente si sigue existiendo para ejecutar una acción sin retenerlo
+    /// indefinidamente.
     pub fn upgrade(&self) -> Option<CleanScanStore> {
         self.0.upgrade().map(CleanScanStore)
     }
 }
 impl CleanScanStore {
+    /// Crea una referencia débil para observar el componente sin prolongar su ciclo de vida.
     pub fn downgrade(&self) -> WeakCleanScanStore {
         WeakCleanScanStore(Rc::downgrade(&self.0))
     }
+    /// Inicializa el estado y las dependencias de este componente para gestionar el inventario
+    /// compartido de limpieza.
     pub fn new(storage: Arc<Storage>) -> Self {
         let revision = storage.clone();
         let mut store = Self::with_job(Arc::new(move |kind, cancel| {
@@ -62,6 +68,8 @@ impl CleanScanStore {
             Box::new(move || revision.revision());
         store
     }
+    /// Crea el estado con una tarea de análisis configurable para compartir el mismo flujo de
+    /// ejecución.
     fn with_job(job: ScanJob) -> Self {
         Self(Rc::new(State {
             settings_revision: Box::new(|| 0),
@@ -73,18 +81,24 @@ impl CleanScanStore {
             cancel: Arc::new(AtomicBool::new(false)),
         }))
     }
+    /// Obtiene la instantánea de la categoría para compartir los mismos candidatos entre
+    /// páginas y resumen.
     pub fn items(&self, kind: CleanPageKind) -> Option<Inventory> {
         self.0.slots.borrow()[kind.index()].items.clone()
     }
+    /// Consulta si hay un análisis pendiente para mostrar su indicador de carga.
     pub fn loading(&self, kind: CleanPageKind) -> bool {
         self.0.slots.borrow()[kind.index()].loading
     }
+    /// Consulta si hay trabajo en curso para evitar operaciones incompatibles.
     pub fn busy(&self) -> bool {
         self.0.slots.borrow().iter().any(|s| s.loading)
     }
+    /// Registra un observador para avisarle cuando cambie el estado compartido.
     pub fn subscribe(&self, listener: impl Fn(CleanPageKind) + 'static) {
         self.0.listeners.borrow_mut().push(Rc::new(listener));
     }
+    /// Avisa a los observadores para que las vistas compartidas reflejen el estado actualizado.
     fn notify(&self, kind: CleanPageKind) {
         let listeners = self.0.listeners.borrow().clone();
         for listener in listeners {
@@ -96,6 +110,8 @@ impl CleanScanStore {
             }
         }
     }
+    /// Espera a que el inventario esté disponible para continuar una acción con resultados
+    /// actuales.
     pub async fn wait_ready(&self) {
         if self.busy() {
             let (tx, rx) = async_channel::bounded(1);
@@ -103,6 +119,7 @@ impl CleanScanStore {
             let _ = rx.recv().await;
         }
     }
+    /// Registra si existe un resumen previo para coordinar su presentación con el inventario.
     pub fn set_summary_present(&self, present: bool) {
         if self.0.summary_present.replace(present) != present {
             for kind in [
@@ -114,9 +131,11 @@ impl CleanScanStore {
             }
         }
     }
+    /// Indica si existe un resumen previo para decidir qué estado inicial mostrar.
     pub fn has_summary(&self) -> bool {
         self.0.summary_present.get()
     }
+    /// Solicita los análisis de todas las categorías para actualizar el inventario completo.
     pub fn request_all(&self, force: bool) {
         for kind in [
             CleanPageKind::AppCaches,
@@ -126,6 +145,7 @@ impl CleanScanStore {
             self.request(kind, force);
         }
     }
+    /// Escalona los análisis de categorías para evitar iniciarlos todos a la vez.
     pub fn request_all_staggered(&self, force: bool) {
         for kind in [
             CleanPageKind::AppCaches,
@@ -135,16 +155,18 @@ impl CleanScanStore {
             self.request_delayed(kind, force, kind.index() as u64 * 250);
         }
     }
+    /// Solicita un análisis del inventario para actualizar los resultados compartidos.
     pub fn request(&self, kind: CleanPageKind, force: bool) {
         self.request_delayed(kind, force, 0);
     }
+    /// Programa el análisis con un retraso para distribuir la carga de trabajo.
     fn request_delayed(&self, kind: CleanPageKind, force: bool, delay_ms: u64) {
         {
             let mut slots = self.0.slots.borrow_mut();
             let slot = &mut slots[kind.index()];
             let settings = (self.0.settings_revision)();
-            // Items scanned before a cleanup setting changed are rescanned on
-            // the next visit; other settings keep them.
+            // Los elementos analizados antes de que cambiara una preferencia de limpieza se
+            // vuelven a analizar en la siguiente visita; otras preferencias los conservan.
             let current = slot.items.is_some() && slot.settings == settings;
             if slot.loading || (!force && current) {
                 return;
@@ -185,12 +207,15 @@ impl CleanScanStore {
             }
         });
     }
+    /// Descuenta los objetivos limpiados para sincronizar las instantáneas conservando los
+    /// fallos.
     pub async fn apply_cleaned(&self, result: crate::models::CleanResult, commands: Vec<String>) {
         let mut update = RemovalUpdate::from(&result);
         update.commands = commands;
         self.apply_removed(Arc::new(update)).await;
     }
-    /// Copy only affected items on a worker; keep unchanged snapshot identities.
+    /// Copia solo las instantáneas afectadas por eliminaciones y conserva las demás referencias
+    /// compartidas para actualizar las vistas sin iniciar trabajos.
     pub async fn apply_removed(&self, update: Arc<RemovalUpdate>) {
         if update.paths.is_empty() && update.commands.is_empty() {
             return;
@@ -247,6 +272,8 @@ impl CleanScanStore {
     }
 }
 
+/// Filtra rutas retiradas de la instantánea para impedir que sigan ofreciéndose como
+/// limpiables.
 fn filter_removed(mut items: Inventory, update: &RemovalUpdate) -> Inventory {
     let affected = |item: &CleanItem| {
         (item.command.is_some() && update.commands.contains(&item.title))
@@ -279,6 +306,8 @@ fn filter_removed(mut items: Inventory, update: &RemovalUpdate) -> Inventory {
 mod tests {
     use super::*;
     use std::sync::atomic::AtomicUsize;
+    /// Verifica que descontar eliminaciones conserva las instantáneas intactas y no inicia
+    /// análisis ni carga.
     #[test]
     fn deletion_preserves_unchanged_arcs_and_never_starts_jobs_or_loading() {
         let context = glib::MainContext::new();
@@ -336,6 +365,7 @@ mod tests {
             .unwrap();
     }
 
+    /// Verifica que descontar eliminaciones mantiene un coste acotado con instantáneas grandes.
     #[test]
     fn removal_performance_with_large_snapshots() {
         let context = glib::MainContext::new();
@@ -343,7 +373,7 @@ mod tests {
             .with_thread_default(|| {
                 context.block_on(async {
                     use crate::models::{CleanResult, FileEntry, Safety, ScanResult};
-                    // Exercise realistic inventory sizes without a display or disk walk.
+                    // Ejercita tamaños de inventario realistas sin pantalla ni recorrido del disco.
                     let mut scan = ScanResult::new();
                     for n in 0..50_000 {
                         scan.add_file(FileEntry::new(
@@ -388,6 +418,7 @@ mod tests {
             .unwrap();
     }
 
+    /// Verifica que el resumen guardado no crea objetivos limpiables ni evita su revalidación.
     #[test]
     fn cached_summary_does_not_create_cleanable_items_or_skip_revalidation() {
         let context = glib::MainContext::new();
@@ -410,6 +441,8 @@ mod tests {
             })
             .unwrap();
     }
+    /// Verifica que el resumen solo selecciona objetivos seguros y conserva los archivos
+    /// fallidos.
     #[test]
     fn overview_selects_only_safe_snapshots_and_cleanup_preserves_failed_files() {
         let context = glib::MainContext::new();
@@ -473,6 +506,8 @@ mod tests {
             })
             .unwrap();
     }
+    /// Verifica que cambiar las preferencias de limpieza difiere el nuevo análisis hasta la
+    /// siguiente visita.
     #[test]
     fn cleanup_setting_changes_rescan_on_the_next_visit_only() {
         glib::MainContext::default().block_on(async {
@@ -506,6 +541,8 @@ mod tests {
             assert_eq!(calls.load(Ordering::SeqCst), 2);
         });
     }
+    /// Verifica que las visitas reutilizan el inventario y solo un análisis explícito lo
+    /// sustituye.
     #[test]
     fn visits_reuse_the_same_inventory_and_only_explicit_scans_replace_it() {
         glib::MainContext::default().block_on(async {
@@ -531,7 +568,7 @@ mod tests {
             store.request(kind, false);
             store.request_all(false);
             assert!(Arc::ptr_eq(&inventory, &store.items(kind).unwrap()));
-            // Other pages may scan for the first time, but this page is cached.
+            // Otras páginas pueden analizarse por primera vez, pero esta está en caché.
             while store.busy() {
                 rx.recv().await.unwrap();
             }

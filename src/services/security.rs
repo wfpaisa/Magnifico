@@ -53,6 +53,8 @@ pub struct AuditResult {
 }
 
 impl AuditResult {
+    /// Construye un dictamen favorable para representar que la ruta supera las comprobaciones
+    /// aplicadas.
     pub fn safe(canonical_path: PathBuf) -> Self {
         Self {
             canonical_path,
@@ -62,6 +64,8 @@ impl AuditResult {
         }
     }
 
+    /// Construye un dictamen de rechazo con su motivo para explicar por qué una ruta debe
+    /// protegerse.
     pub fn unsafe_path(path: PathBuf, error: SecurityError) -> Self {
         Self {
             canonical_path: path.clone(),
@@ -78,13 +82,15 @@ pub struct SecurityAuditor {
     allowed_user_bases: Vec<PathBuf>,
     protected_home_paths: HashSet<PathBuf>,
     protected_cache_paths: HashSet<PathBuf>,
-    /// `~/.var/app`. Each Flatpak app's `data` folder below it is protected.
+    /// `~/.var/app`. La carpeta `data` de cada aplicación Flatpak bajo ella está protegida.
     flatpak_app_root: PathBuf,
     current_uid: u32,
     min_path_depth: usize,
 }
 
 impl SecurityAuditor {
+    /// Inicializa el estado y las dependencias de este componente para gestionar la auditoría
+    /// de rutas.
     pub fn new() -> Self {
         let home = dirs::home_dir().unwrap_or_else(|| PathBuf::from("/nonexistent"));
         let cache = dirs::cache_dir().unwrap_or_else(|| home.join(".cache"));
@@ -103,7 +109,7 @@ impl SecurityAuditor {
             min_path_depth: 3,
         };
 
-        // Hard denylist
+        // Lista de denegación estricta
         let hard_deny = [
             "/",
             "/bin",
@@ -142,7 +148,7 @@ impl SecurityAuditor {
         }
         auditor.hard_denylist.insert(home.clone());
 
-        // Prefix denylist
+        // Lista de denegación por prefijo
         auditor.prefix_denylist = vec![
             PathBuf::from("/usr"),
             PathBuf::from("/lib"),
@@ -162,8 +168,8 @@ impl SecurityAuditor {
             PathBuf::from("/media"),
         ];
 
-        // Allowed user bases. Home itself is listed because Fedora Atomic
-        // desktops keep it at /var/home, which the /var prefix would block.
+        // Bases de usuario permitidas. El propio home está listado porque los escritorios
+        // Fedora Atomic lo mantienen en /var/home, que el prefijo /var bloquearía.
         auditor.allowed_user_bases = vec![
             home.clone(),
             cache.clone(),
@@ -177,7 +183,7 @@ impl SecurityAuditor {
             PathBuf::from("/tmp"),
         ];
 
-        // Protected home paths
+        // Rutas protegidas del home
         let protected = [
             ".ssh",
             ".gnupg",
@@ -204,7 +210,7 @@ impl SecurityAuditor {
             auditor.protected_home_paths.insert(home.join(path));
         }
 
-        // Protected cache directories
+        // Directorios de caché protegidos
         let protected_caches = [
             "gtk-4.0",
             "gtk-3.0",
@@ -228,7 +234,7 @@ impl SecurityAuditor {
             auditor.protected_cache_paths.insert(cache.join(cache_name));
         }
 
-        // Protected local share directories
+        // Directorios protegidos de local/share
         let protected_local_share = [
             "icons",
             "gnome-shell",
@@ -240,8 +246,8 @@ impl SecurityAuditor {
             "applications",
             "gvfs-metadata",
             "recently-used.xbel",
-            // Installed software, containers, virtual machines, and game
-            // libraries. These are large, but they are user data, not junk.
+            // Software instalado, contenedores, máquinas virtuales y bibliotecas
+            // de juegos. Son grandes, pero son datos del usuario, no basura.
             "flatpak",
             "containers",
             "gnome-boxes",
@@ -257,6 +263,8 @@ impl SecurityAuditor {
         auditor
     }
 
+    /// Audita la ruta y su resolución para impedir que el análisis incorpore objetivos
+    /// protegidos.
     pub fn audit(&self, path: &Path) -> AuditResult {
         let is_allowed_root = match self.path_rules(path) {
             Ok(allowed) => allowed,
@@ -276,12 +284,8 @@ impl SecurityAuditor {
         result
     }
 
-    /// Audit an entry that a no-follow walk found below `root`, where
-    /// `root` passed [`audit`](Self::audit) and is its own canonical path.
-    /// The entry's path is then canonical as well, so the same rules run on
-    /// it with the metadata the walk already read, instead of resolving
-    /// every path component again. Symlinks and entries on another device
-    /// than the root get the full audit.
+    /// Reutiliza metadatos bajo una raíz canónica ya auditada para evitar resoluciones
+    /// repetidas; aplica la auditoría completa a enlaces y entradas de otro dispositivo.
     pub fn audit_walked_entry(
         &self,
         path: &Path,
@@ -305,7 +309,8 @@ impl SecurityAuditor {
         result
     }
 
-    /// Rules on the path as written. Returns whether it is an allowed base.
+    /// Aplica las restricciones sobre la ruta escrita para rechazar ubicaciones inválidas o
+    /// protegidas.
     fn path_rules(&self, path: &Path) -> Result<bool, AuditResult> {
         if path.as_os_str().is_empty() {
             return Err(AuditResult::unsafe_path(
@@ -321,8 +326,8 @@ impl SecurityAuditor {
             ));
         }
 
-        // Reject `..` components, not every name that happens to contain two
-        // dots: `archive..old` is a normal file name.
+        // Rechaza los componentes `..`, no todo nombre que contenga dos
+        // puntos: `archive..old` es un nombre de archivo normal.
         if path
             .components()
             .any(|component| matches!(component, Component::ParentDir))
@@ -349,9 +354,10 @@ impl SecurityAuditor {
             }
         }
 
-        // An allowed base such as /tmp may be a scan root even though it is
-        // shallow and, on Fedora, a tmpfs mount point. It is never a deletion
-        // target: scans skip their root and /tmp fails the ownership check.
+        // Una base permitida como /tmp puede ser raíz de análisis aunque sea
+        // poco profunda y, en Fedora, un punto de montaje tmpfs. Nunca es un
+        // objetivo de borrado: los análisis omiten su raíz y /tmp falla la comprobación de
+        // propiedad.
         let is_allowed_root = self.allowed_user_bases.iter().any(|base| base == path);
         let depth = path.components().count();
         if depth < self.min_path_depth && !is_allowed_root {
@@ -367,7 +373,8 @@ impl SecurityAuditor {
         Ok(is_allowed_root)
     }
 
-    /// Rules on the resolved path.
+    /// Aplica las restricciones sobre la ruta resuelta para impedir que un enlace eluda las
+    /// protecciones.
     fn resolved_rules(
         &self,
         path: &Path,
@@ -406,7 +413,8 @@ impl SecurityAuditor {
         AuditResult::safe(canonical)
     }
 
-    /// Audit a path for deletion (includes ownership check)
+    /// Realiza la auditoría exigida antes del borrado para proteger rutas que no deben
+    /// modificarse.
     pub fn audit_for_deletion(&self, path: &Path) -> AuditResult {
         let mut result = self.audit(path);
 
@@ -414,7 +422,7 @@ impl SecurityAuditor {
             return result;
         }
 
-        // Check ownership
+        // Comprueba la propiedad
         if let Err(e) = self.check_ownership(&result.canonical_path) {
             result.is_safe = false;
             result.violations.push(e);
@@ -423,18 +431,17 @@ impl SecurityAuditor {
         result
     }
 
-    /// Re-verify a path immediately before deletion (TOCTOU mitigation).
-    /// This minimizes the race window between the security audit and the
-    /// actual filesystem operation by re-checking symlink status and ownership.
+    /// Revalida el objetivo justo antes de borrarlo para detectar cambios posteriores al
+    /// análisis.
     pub fn verify_before_deletion(&self, path: &Path) -> Result<fs::Metadata, SecurityError> {
-        // Re-check every path component, not just the final one. Otherwise an
-        // attacker (or another process) can replace an intermediate directory
-        // with a symlink between scanning and deletion.
+        // Vuelve a comprobar cada componente de la ruta, no solo el final. Si no, un
+        // atacante (u otro proceso) puede sustituir un directorio intermedio
+        // por un enlace simbólico entre el análisis y el borrado.
         self.reject_symlink_components(path)?;
         let metadata = fs::symlink_metadata(path)
             .map_err(|_| SecurityError::CanonicalizationFailed(path.to_path_buf()))?;
 
-        // Detect if the path became a symlink since the audit
+        // Detecta si la ruta se volvió un enlace simbólico desde la auditoría
         if metadata.file_type().is_symlink() {
             return Err(SecurityError::SymlinkEscape {
                 original: path.to_path_buf(),
@@ -442,7 +449,7 @@ impl SecurityAuditor {
             });
         }
 
-        // Verify ownership hasn't changed
+        // Verifica que la propiedad no haya cambiado
         if metadata.uid() != self.current_uid {
             return Err(SecurityError::NotOwned(path.to_path_buf()));
         }
@@ -450,7 +457,8 @@ impl SecurityAuditor {
         Ok(metadata)
     }
 
-    /// Check if a path is owned by the current user
+    /// Comprueba la propiedad del objetivo para impedir que la limpieza alcance archivos no
+    /// autorizados.
     fn check_ownership(&self, path: &Path) -> Result<(), SecurityError> {
         if !path.exists() {
             return Ok(());
@@ -459,7 +467,8 @@ impl SecurityAuditor {
         let metadata =
             fs::symlink_metadata(path).map_err(|_| SecurityError::NotOwned(path.to_path_buf()))?;
 
-        // /tmp files may be owned by any user but we should only delete our own
+        // Los archivos de /tmp pueden pertenecer a cualquier usuario, pero solo debemos
+        // borrar los nuestros
         if metadata.uid() != self.current_uid {
             return Err(SecurityError::NotOwned(path.to_path_buf()));
         }
@@ -467,7 +476,7 @@ impl SecurityAuditor {
         Ok(())
     }
 
-    /// Safely canonicalize a path, checking for symlink escapes
+    /// Resuelve una ruta de forma controlada para aplicar las reglas a su ubicación real.
     fn canonicalize_safe(&self, path: &Path) -> Result<PathBuf, SecurityError> {
         self.reject_symlink_components(path)?;
 
@@ -498,6 +507,8 @@ impl SecurityAuditor {
         Ok(canonical)
     }
 
+    /// Rechaza enlaces en los componentes de la ruta para impedir desvíos fuera del árbol
+    /// revisado.
     fn reject_symlink_components(&self, path: &Path) -> Result<(), SecurityError> {
         let mut current = PathBuf::new();
         for component in path.components() {
@@ -524,7 +535,8 @@ impl SecurityAuditor {
         Ok(())
     }
 
-    /// Check if path is in an allowed base directory
+    /// Comprueba que la ruta pertenece a una base permitida para acotar el alcance de la
+    /// limpieza.
     fn is_in_allowed_base(&self, path: &Path) -> bool {
         for base in &self.allowed_user_bases {
             if path.starts_with(base) {
@@ -534,18 +546,17 @@ impl SecurityAuditor {
         false
     }
 
-    /// Check if path is a protected home directory path
+    /// Reconoce carpetas personales protegidas para impedir la eliminación de datos del
+    /// usuario.
     fn is_protected_home_path(&self, path: &Path) -> bool {
-        // Look up each ancestor instead of testing every protected path:
-        // this runs for every file a scan walks.
+        // Consulta cada ancestro en lugar de probar todas las rutas protegidas:
+        // esto se ejecuta para cada archivo que recorre un análisis.
         path.ancestors()
             .any(|ancestor| self.protected_home_paths.contains(ancestor))
     }
 
-    /// Check if path is a protected cache directory path
-    /// Check if path is inside a Flatpak app's persistent data folder,
-    /// `~/.var/app/<app-id>/data`. The sibling `cache` and `config` folders
-    /// stay cleanable so Flatpak browser and app caches still work.
+    /// Reconoce los datos persistentes de ~/.var/app/<id>/data para protegerlos y mantiene
+    /// cache y config disponibles para las reglas de limpieza.
     fn is_flatpak_app_data(&self, path: &Path) -> bool {
         let Ok(inside) = path.strip_prefix(&self.flatpak_app_root) else {
             return false;
@@ -557,16 +568,15 @@ impl SecurityAuditor {
             .is_some_and(|component| component.as_os_str() == "data")
     }
 
+    /// Reconoce cachés que contienen datos protegidos para excluirlas de la limpieza general.
     fn is_protected_cache_path(&self, path: &Path) -> bool {
         path.ancestors()
             .any(|ancestor| self.protected_cache_paths.contains(ancestor))
             && !self.is_steam_game_data(path)
     }
 
-    /// Installed Steam games, their manifests and the shader cache: the
-    /// only parts of the protected Steam folder a user may clear, because
-    /// Steam downloads them again. Proton prefixes (`compatdata`) hold save
-    /// games and stay protected.
+    /// Reconoce juegos, manifiestos y cachés de sombreadores regenerables de Steam; los
+    /// prefijos Proton con partidas guardadas siguen protegidos.
     fn is_steam_game_data(&self, path: &Path) -> bool {
         let Some(data_local) = dirs::data_local_dir() else {
             return false;
@@ -588,9 +598,11 @@ impl SecurityAuditor {
         }
     }
 
-    /// Check if path is a mount point
+    /// Detecta límites de montaje para impedir que la limpieza retire una raíz de otro sistema
+    /// de archivos.
     fn is_mount_point(&self, path: &Path) -> bool {
-        // Simple heuristic: check if parent has different device ID
+        // Heurística simple: comprueba si el padre tiene un identificador de dispositivo
+        // distinto
         if !path.exists() {
             return false;
         }
@@ -605,12 +617,14 @@ impl SecurityAuditor {
             }
         }
 
-        // Root is always a mount point
+        // La raíz siempre es un punto de montaje
         path == Path::new("/")
     }
 }
 
 impl Default for SecurityAuditor {
+    /// Construye los valores iniciales de este tipo para disponer de una configuración de
+    /// referencia en la auditoría de rutas.
     fn default() -> Self {
         Self::new()
     }
@@ -619,6 +633,8 @@ impl Default for SecurityAuditor {
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// Verifica que la auditoría con metadatos de recorrido aplica las mismas reglas que la
+    /// auditoría completa.
     #[test]
     fn walked_entries_follow_the_same_rules_as_a_full_audit() {
         let auditor = SecurityAuditor::new();
@@ -630,7 +646,7 @@ mod tests {
         let fast = auditor.audit_walked_entry(&file, &meta, meta.dev());
         assert_eq!(full.is_safe, fast.is_safe);
         assert_eq!(full.canonical_path, fast.canonical_path);
-        // Path rules apply to the walked path itself.
+        // Las reglas de rutas se aplican a la ruta recorrida en sí.
         let home = dirs::home_dir().unwrap();
         for protected in [
             home.join(".ssh/id_ed25519"),
@@ -643,7 +659,7 @@ mod tests {
                     .is_safe
             );
         }
-        // Another device or a symlink falls back to the full audit.
+        // Otro dispositivo o un enlace simbólico recurre a la auditoría completa.
         let link = dir.path().join("link");
         std::os::unix::fs::symlink("/etc/passwd", &link).unwrap();
         let link_meta = fs::symlink_metadata(&link).unwrap();
@@ -661,6 +677,7 @@ mod tests {
         );
     }
 
+    /// Verifica que se permite analizar la raíz temporal pero nunca eliminarla.
     #[test]
     fn tmp_can_be_scanned_but_never_deleted() {
         let auditor = SecurityAuditor::new();
@@ -671,11 +688,12 @@ mod tests {
         );
     }
 
+    /// Verifica que las rutas de la lista de protección estricta son rechazadas.
     #[test]
     fn test_hard_denylist() {
         let auditor = SecurityAuditor::new();
 
-        // These should all be rejected
+        // Todos estos deberían rechazarse
         let denied = ["/", "/usr", "/bin", "/etc", "/boot", "/lib", "/var"];
 
         for path in denied {
@@ -684,6 +702,7 @@ mod tests {
         }
     }
 
+    /// Verifica que se rechazan rutas relativas.
     #[test]
     fn test_relative_path_rejected() {
         let auditor = SecurityAuditor::new();
@@ -695,6 +714,7 @@ mod tests {
         assert!(!result.is_safe);
     }
 
+    /// Verifica que se rechazan rutas vacías.
     #[test]
     fn test_empty_path_rejected() {
         let auditor = SecurityAuditor::new();
@@ -702,6 +722,7 @@ mod tests {
         assert!(!result.is_safe);
     }
 
+    /// Verifica que se rechazan rutas con ascensos fuera de su árbol.
     #[test]
     fn test_path_traversal_rejected() {
         let auditor = SecurityAuditor::new();
@@ -710,6 +731,8 @@ mod tests {
         assert!(!result.is_safe);
     }
 
+    /// Verifica que dos puntos dentro de un nombre no se confunden con un ascenso de
+    /// directorio.
     #[test]
     fn names_containing_two_dots_are_not_traversal() {
         let auditor = SecurityAuditor::new();
@@ -723,6 +746,7 @@ mod tests {
         );
     }
 
+    /// Verifica que los datos persistentes Flatpak y el software del usuario están protegidos.
     #[test]
     fn flatpak_app_data_and_user_software_are_protected() {
         let auditor = SecurityAuditor::new();
@@ -765,27 +789,29 @@ mod tests {
         );
     }
 
+    /// Verifica que se rechazan rutas demasiado próximas a la raíz.
     #[test]
     fn test_shallow_path_rejected() {
         let auditor = SecurityAuditor::new();
 
-        // Depth 2 should be rejected (default min is 3)
+        // La profundidad 2 debería rechazarse (el mínimo por defecto es 3)
         let result = auditor.audit(Path::new("/nonexistent"));
         assert!(!result.is_safe);
     }
 
+    /// Verifica que las rutas de caché admitidas superan la auditoría.
     #[test]
     fn test_cache_paths_allowed() {
         let auditor = SecurityAuditor::new();
 
-        // These should be allowed (if they exist and have sufficient depth)
+        // Estas deberían permitirse (si existen y tienen profundidad suficiente)
         if let Some(cache) = dirs::cache_dir() {
             let test_path = cache.join("some-app/cache");
-            // Path might not exist, so we check the audit logic
+            // La ruta puede no existir, así que comprobamos la lógica de auditoría
             if test_path.components().count() >= 3 {
                 let result = auditor.audit(&test_path);
-                // Should not be rejected for security reasons
-                // (might fail ownership check on real system)
+                // No debería rechazarse por motivos de seguridad
+                // (puede fallar la comprobación de propiedad en un sistema real)
                 assert!(
                     result.is_safe
                         || result
@@ -798,6 +824,7 @@ mod tests {
         }
     }
 
+    /// Verifica que las carpetas personales protegidas se rechazan.
     #[test]
     fn test_protected_home_paths() {
         let auditor = SecurityAuditor::new();
@@ -817,11 +844,13 @@ mod tests {
         }
     }
 
+    /// Verifica que las rutas de reglas personalizadas respetan las comprobaciones de
+    /// seguridad.
     #[test]
     fn test_custom_rule_paths() {
         let auditor = SecurityAuditor::new();
 
-        // Unsafe system paths that should never be allowed as custom rules
+        // Rutas de sistema inseguras que nunca deberían permitirse como reglas personalizadas
         let unsafe_system_paths = [
             "/etc/passwd",
             "/usr/bin",
@@ -837,7 +866,7 @@ mod tests {
             assert!(!result.is_safe, "Path should be denied: {}", path);
         }
 
-        // Home-relative unsafe paths (only test if home dir is available)
+        // Rutas inseguras relativas al home (solo se prueba si hay directorio personal)
         if let Some(home) = dirs::home_dir() {
             let unsafe_home_paths = [
                 home.join(".ssh"),
@@ -850,7 +879,7 @@ mod tests {
                 assert!(!result.is_safe, "Path should be denied: {}", path.display());
             }
 
-            // Safe paths under home
+            // Rutas seguras bajo el home
             let safe_paths = [
                 home.join(".cache/myapp"),
                 home.join(".local/share/myapp/tmp"),
@@ -871,7 +900,7 @@ mod tests {
             }
         }
 
-        // Safe system paths
+        // Rutas de sistema seguras
         let safe_system_paths = ["/tmp/myapp-cache"];
         for path in &safe_system_paths {
             let result = auditor.audit(Path::new(path));
@@ -887,6 +916,7 @@ mod tests {
         }
     }
 
+    /// Verifica que las raíces protegidas del sistema también protegen a sus descendientes.
     #[test]
     fn protected_system_roots_reject_all_descendants() {
         let auditor = SecurityAuditor::new();
@@ -903,6 +933,7 @@ mod tests {
         }
     }
 
+    /// Verifica que se rechazan enlaces simbólicos en los componentes intermedios de una ruta.
     #[test]
     fn intermediate_symlink_components_are_rejected() {
         let directory = tempfile::tempdir().unwrap();

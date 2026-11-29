@@ -1,5 +1,6 @@
-//! "AI Models" and "Games" review lists: one entry per model or game found by
-//! `big_items`, sized and turned into trash targets off the GTK thread.
+//! Listas de revisión de "Modelos de IA" y "Juegos": una entrada por modelo o juego
+//! encontrado por `big_items`, medido y convertido en objetivos de papelera fuera del
+//! hilo de GTK.
 use super::big_items::{find_ai_models, find_games, BigItem, Launcher};
 use super::storage_analyzer::{StorageNodeKind, TrashResult, TrashTarget};
 use std::fs;
@@ -11,19 +12,20 @@ use std::time::{Duration, SystemTime};
 #[derive(Clone, Debug)]
 pub struct ReviewItem {
     pub title: String,
-    /// Provider or launcher ("Hugging Face", "Steam", …).
+    /// Proveedor o lanzador ("Hugging Face", "Steam", …).
     pub source: String,
-    /// Main folder shown under the title.
+    /// Carpeta principal mostrada bajo el título.
     pub location: PathBuf,
     pub targets: Vec<TrashTarget>,
     pub bytes: u64,
     pub last_used: Option<SystemTime>,
-    /// Local cover or icon image, when the launcher keeps one.
+    /// Imagen de portada o icono local, cuando el lanzador guarda una.
     pub icon: Option<PathBuf>,
-    /// Removing it needs Steam closed.
+    /// Retirarlo requiere que Steam esté cerrado.
     pub steam: bool,
 }
 
+/// Convierte los modelos detectados en elementos revisables con sus tamaños y ubicaciones.
 pub fn scan_models(home: &Path, cancel: &AtomicBool) -> Vec<ReviewItem> {
     let mut items: Vec<_> = find_ai_models(home)
         .into_iter()
@@ -40,6 +42,8 @@ pub fn scan_models(home: &Path, cancel: &AtomicBool) -> Vec<ReviewItem> {
     items
 }
 
+/// Convierte los juegos instalados en elementos revisables con sus metadatos de uso y
+/// presentación.
 pub fn scan_games(home: &Path, cancel: &AtomicBool) -> Vec<ReviewItem> {
     let covers = steam_covers(home);
     let mut items: Vec<_> = find_games(home)
@@ -57,7 +61,7 @@ pub fn scan_games(home: &Path, cancel: &AtomicBool) -> Vec<ReviewItem> {
             let mut icon = None;
             if launcher == Launcher::Steam {
                 if let Some(id) = item.paths.iter().find_map(|p| app_id(p)) {
-                    // The game's own shader cache goes with it.
+                    // La caché de shaders del propio juego se va con él.
                     if let Some(steamapps) = item.paths[0].parent().and_then(Path::parent) {
                         let shaders = steamapps.join("shadercache").join(&id);
                         if shaders.is_dir() {
@@ -83,6 +87,8 @@ pub fn scan_games(home: &Path, cancel: &AtomicBool) -> Vec<ReviewItem> {
     items
 }
 
+/// Construye los elementos de revisión a partir de las instalaciones detectadas para compartir
+/// un formato de inventario.
 fn build(
     item: BigItem,
     source: &str,
@@ -128,7 +134,7 @@ fn build(
     })
 }
 
-/// Bytes on disk and the newest modification time below `path`.
+/// Calcula el tamaño del elemento sin seguir enlaces para informar del espacio revisado.
 fn measure(path: &Path, meta: &fs::Metadata) -> (u64, Option<SystemTime>) {
     if !meta.is_dir() {
         return (meta.blocks() * 512, meta.modified().ok());
@@ -151,6 +157,7 @@ fn measure(path: &Path, meta: &fs::Metadata) -> (u64, Option<SystemTime>) {
     (bytes, newest)
 }
 
+/// Separa proveedor y nombre para presentar etiquetas legibles de juegos y modelos.
 fn split_label(label: &str) -> (&str, String) {
     match label.split_once(" · ") {
         Some((source, title)) => (source, title.to_string()),
@@ -158,6 +165,7 @@ fn split_label(label: &str) -> (&str, String) {
     }
 }
 
+/// Extrae el identificador del manifiesto Steam para relacionar el juego con sus metadatos.
 fn app_id(path: &Path) -> Option<String> {
     let name = path.file_name()?.to_str()?;
     let id = name.strip_prefix("appmanifest_")?.strip_suffix(".acf")?;
@@ -166,6 +174,7 @@ fn app_id(path: &Path) -> Option<String> {
         .then(|| id.to_string())
 }
 
+/// Recupera la última fecha de juego disponible para ayudar a valorar su conservación.
 fn last_played(manifest: &Path) -> Option<SystemTime> {
     app_id(manifest)?;
     let text = fs::read_to_string(manifest).ok()?;
@@ -176,6 +185,7 @@ fn last_played(manifest: &Path) -> Option<SystemTime> {
     (seconds > 0).then(|| SystemTime::UNIX_EPOCH + Duration::from_secs(seconds))
 }
 
+/// Localiza las portadas de Steam para ilustrar las instalaciones del inventario.
 fn steam_covers(home: &Path) -> Vec<PathBuf> {
     [
         home.join(".local/share/Steam"),
@@ -188,7 +198,7 @@ fn steam_covers(home: &Path) -> Vec<PathBuf> {
     .collect()
 }
 
-/// Steam keeps artwork as `<id>_icon.jpg` (older) or `<id>/<hash>.jpg` (newer).
+/// Selecciona la portada disponible del juego para mostrarla en su fila.
 fn cover(root: &Path, id: &str) -> Option<PathBuf> {
     for name in [
         format!("{id}_icon.jpg"),
@@ -207,7 +217,7 @@ fn cover(root: &Path, id: &str) -> Option<PathBuf> {
             return Some(path);
         }
     }
-    // The icon is the small square image with a hash for a name.
+    // El icono es la imagen cuadrada pequeña con un hash por nombre.
     fs::read_dir(&folder)
         .ok()?
         .flatten()
@@ -216,7 +226,7 @@ fn cover(root: &Path, id: &str) -> Option<PathBuf> {
         .min_by_key(|p| fs::metadata(p).map(|m| m.len()).unwrap_or(u64::MAX))
 }
 
-/// True while a Steam client process runs.
+/// Comprueba si Steam está activo para aplicar las precauciones de limpieza correspondientes.
 pub fn steam_running() -> bool {
     fs::read_dir("/proc")
         .into_iter()
@@ -234,8 +244,8 @@ pub fn steam_running() -> bool {
         })
 }
 
-/// Move every target to the trash. Each one is checked against its own
-/// parent folder, since game libraries may live on other drives.
+/// Envía el elemento revisado a la papelera y devuelve el resultado para actualizar el
+/// inventario.
 pub fn trash(items: &[ReviewItem], progress: Option<&super::CleanProgress>) -> TrashResult {
     let mut result = TrashResult::default();
     for target in items.iter().flat_map(|i| i.targets.iter()) {
@@ -253,6 +263,7 @@ pub fn trash(items: &[ReviewItem], progress: Option<&super::CleanProgress>) -> T
 mod tests {
     use super::*;
 
+    /// Verifica que las etiquetas separan correctamente el proveedor y el nombre.
     #[test]
     fn labels_split_into_provider_and_name() {
         assert_eq!(
@@ -262,6 +273,7 @@ mod tests {
         assert_eq!(split_label("Ollama"), ("Ollama", "Ollama".to_string()));
     }
 
+    /// Verifica que los metadatos Steam aportan el identificador y la última fecha de uso.
     #[test]
     fn steam_manifest_ids_and_last_played() {
         let dir = tempfile::tempdir().unwrap();
@@ -279,6 +291,7 @@ mod tests {
         assert_eq!(app_id(&dir.path().join("common")), None);
     }
 
+    /// Verifica que los elementos se miden sin seguir enlaces simbólicos.
     #[test]
     fn items_are_sized_and_skip_symlinks() {
         let dir = tempfile::tempdir().unwrap();

@@ -1,14 +1,13 @@
-//! Find files that a running program has open, so cleanup can leave them
-//! alone. Deleting a file under a program that is writing it (a compiler, a
-//! database, a download) can break that program or lose its work.
+//! Encuentra archivos que un programa en ejecución tiene abiertos, para que la limpieza los
+//! deje tranquilos. Borrar un archivo mientras un programa lo está escribiendo (un compilador,
+//! una base de datos, una descarga) puede romper ese programa o perder su trabajo.
 
 use std::collections::HashSet;
 use std::fs;
 use std::os::unix::fs::MetadataExt;
 
-/// (device, inode) of every regular file open in a process we can inspect.
-/// Only our own processes are readable without root, which are exactly the
-/// ones whose files cleanup may delete.
+/// Reúne las identidades de archivos abiertos por procesos para evitar limpiar datos que siguen
+/// en uso.
 pub fn open_file_ids() -> HashSet<(u64, u64)> {
     let own_pid = std::process::id().to_string();
     let mut ids = HashSet::new();
@@ -26,7 +25,7 @@ pub fn open_file_ids() -> HashSet<(u64, u64)> {
             continue;
         };
         for fd in fds.flatten() {
-            // metadata() follows the fd link to the open file itself.
+            // metadata() sigue el enlace del fd hasta el propio archivo abierto.
             if let Ok(meta) = fs::metadata(fd.path()) {
                 if meta.file_type().is_file() {
                     ids.insert((meta.dev(), meta.ino()));
@@ -37,14 +36,12 @@ pub fn open_file_ids() -> HashSet<(u64, u64)> {
     ids
 }
 
-/// Working folders and open files of every process we can inspect, so a
-/// project someone is building or editing is never touched.
+/// Obtiene las rutas utilizadas por procesos para protegerlas durante la limpieza.
 pub fn busy_paths() -> Vec<std::path::PathBuf> {
     collect_busy_paths(false)
 }
 
-/// Like `busy_paths`, for deciding whether someone is working in a project:
-/// a file manager showing a folder keeps it open without working in it.
+/// Recoge los directorios de trabajo activos para no retirar artefactos de proyectos en uso.
 pub fn working_paths() -> Vec<std::path::PathBuf> {
     collect_busy_paths(true)
 }
@@ -59,6 +56,7 @@ const FILE_MANAGERS: [&str; 7] = [
     "pcmanfm-qt",
 ];
 
+/// Recorre la información de procesos para reunir ubicaciones ocupadas en una sola consulta.
 fn collect_busy_paths(skip_file_managers: bool) -> Vec<std::path::PathBuf> {
     let own_pid = std::process::id().to_string();
     let mut paths = Vec::new();
@@ -74,7 +72,7 @@ fn collect_busy_paths(skip_file_managers: bool) -> Vec<std::path::PathBuf> {
         if let Ok(cwd) = fs::read_link(process.path().join("cwd")) {
             paths.push(cwd);
         }
-        // Only a file manager's open folders are ignored, never its files.
+        // Solo se ignoran las carpetas abiertas de un gestor de archivos, nunca sus archivos.
         let file_manager = skip_file_managers
             && fs::read_to_string(process.path().join("comm"))
                 .is_ok_and(|comm| FILE_MANAGERS.contains(&comm.trim()));
@@ -102,6 +100,7 @@ mod tests {
     use std::process::Command;
     use tempfile::TempDir;
 
+    /// Verifica que se detectan archivos que otro proceso mantiene abiertos.
     #[test]
     fn finds_a_file_held_open_by_another_process() {
         let dir = TempDir::new().unwrap();
@@ -109,7 +108,7 @@ mod tests {
         fs::write(&path, b"x").unwrap();
         let meta = fs::metadata(&path).unwrap();
 
-        // `sleep` inherits the file as its stdin and keeps it open.
+        // `sleep` hereda el archivo como su stdin y lo mantiene abierto.
         let mut child = Command::new("sleep")
             .arg("5")
             .stdin(File::open(&path).unwrap())

@@ -1,33 +1,34 @@
-//! Big, re-downloadable data that no cleanup rule covers: installed games
-//! and AI models. Each find returns labelled paths; the scanner sizes them.
+//! Datos grandes y que se pueden volver a descargar que ninguna regla de limpieza cubre: juegos
+//! instalados y modelos de IA. Cada búsqueda devuelve rutas etiquetadas; el escáner las mide.
 //!
-//! Locations (Linux defaults, native and Flatpak):
-//! - Steam: `~/.local/share/Steam` (also `~/.steam/steam`, Flatpak
-//!   `~/.var/app/com.valvesoftware.Steam/.local/share/Steam`). Extra
-//!   libraries are listed in `steamapps/libraryfolders.vdf`; each game is an
-//!   `appmanifest_<id>.acf` with its `installdir` under `steamapps/common`.
-//!   `compatdata` holds Proton prefixes with save games and is never listed.
+//! Ubicaciones (valores por defecto de Linux, nativo y Flatpak):
+//! - Steam: `~/.local/share/Steam` (también `~/.steam/steam`, Flatpak
+//!   `~/.var/app/com.valvesoftware.Steam/.local/share/Steam`). Las bibliotecas
+//!   extra se listan en `steamapps/libraryfolders.vdf`; cada juego es un
+//!   `appmanifest_<id>.acf` con su `installdir` bajo `steamapps/common`.
+//!   `compatdata` contiene prefijos de Proton con partidas guardadas y nunca se lista.
 //! - Heroic: `~/.config/heroic` (Flatpak `~/.var/app/com.heroicgameslauncher.hgl/config/heroic`).
-//!   Epic games via Legendary in `legendaryConfig/legendary/installed.json`,
-//!   GOG in `gog_store/installed.json`, Amazon in `nile_config/nile/installed.json`.
-//! - Hugging Face: `$HF_HUB_CACHE`, `$HF_HOME/hub`, or `~/.cache/huggingface/hub`,
-//!   one `models--org--name` or `datasets--org--name` folder per download.
-//! - Ollama: `$OLLAMA_MODELS` or `~/.ollama/models` (blobs shared between
-//!   models, so it is offered as one item).
-//! - LM Studio: `~/.lmstudio/models/<publisher>/<model>` (older
+//!   Juegos de Epic vía Legendary en `legendaryConfig/legendary/installed.json`,
+//!   GOG en `gog_store/installed.json`, Amazon en `nile_config/nile/installed.json`.
+//! - Hugging Face: `$HF_HUB_CACHE`, `$HF_HOME/hub` o `~/.cache/huggingface/hub`,
+//!   una carpeta `models--org--name` o `datasets--org--name` por descarga.
+//! - Ollama: `$OLLAMA_MODELS` o `~/.ollama/models` (blobs compartidos entre
+//!   modelos, así que se ofrece como un único elemento).
+//! - LM Studio: `~/.lmstudio/models/<publisher>/<model>` (antes
 //!   `~/.cache/lm-studio/models`).
-//! - vLLM: `~/.cache/vllm` (compile cache, rebuilt on the next start).
+//! - vLLM: `~/.cache/vllm` (cache de compilación, se reconstruye al siguiente arranque).
 //! - PyTorch Hub: `~/.cache/torch/hub`.
-//! - Loose games: each folder in `~/Games` that no launcher above lists.
+//! - Juegos sueltos: cada carpeta de `~/Games` que ningún lanzador anterior liste.
 //!
-//! Roots are resolved through symlinks first (`~/.cache/huggingface` or
-//! `~/Games` often point to another disk): the deletion checks refuse any
-//! path that goes through a symlink, so the real path is what gets listed.
+//! Las raíces se resuelven primero a través de enlaces simbólicos
+//! (`~/.cache/huggingface` o `~/Games` suelen apuntar a otro disco): las
+//! comprobaciones de borrado rechazan cualquier ruta que pase por un enlace
+//! simbólico, así que lo que se lista es la ruta real.
 
 use std::fs;
 use std::path::{Path, PathBuf};
 
-/// One thing the user can pick, made of one or more paths.
+/// Un elemento que el usuario puede elegir, formado por una o más rutas.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BigItem {
     pub label: String,
@@ -35,6 +36,8 @@ pub struct BigItem {
 }
 
 impl BigItem {
+    /// Inicializa el estado y las dependencias de este componente para gestionar los juegos y
+    /// modelos instalados.
     fn new(label: impl Into<String>, paths: Vec<PathBuf>) -> Self {
         Self {
             label: label.into(),
@@ -43,15 +46,17 @@ impl BigItem {
     }
 }
 
-/// What a game launcher has installed.
+/// Lo que un lanzador de juegos tiene instalado.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Launcher {
     Steam,
     Heroic,
-    /// A folder in `~/Games` that no launcher claims.
+    /// Una carpeta de `~/Games` que ningún lanzador reclama.
     Folder,
 }
 
+/// Busca instalaciones de juegos conocidas para ofrecerlas en el inventario de elementos
+/// grandes.
 pub fn find_games(home: &Path) -> Vec<(Launcher, BigItem)> {
     let mut games: Vec<(Launcher, BigItem)> = steam_games(home)
         .into_iter()
@@ -74,8 +79,8 @@ pub fn find_games(home: &Path) -> Vec<(Launcher, BigItem)> {
     games
 }
 
-/// Folders in `~/Games` not already listed by a launcher, nor holding or
-/// inside a listed install (Heroic's default is `~/Games/Heroic/<game>`).
+/// Localiza juegos fuera de los lanzadores conocidos para ampliar el inventario sin duplicar
+/// instalaciones.
 fn loose_games(home: &Path, listed: &[PathBuf]) -> Vec<BigItem> {
     read_dirs(&real(&home.join("Games")))
         .into_iter()
@@ -88,11 +93,12 @@ fn loose_games(home: &Path, listed: &[PathBuf]) -> Vec<BigItem> {
         .collect()
 }
 
-/// `path` with every symlink resolved, or as given when it does not exist.
+/// Resuelve la ubicación real de una raíz para medir el disco al que pertenece.
 fn real(path: &Path) -> PathBuf {
     fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
 }
 
+/// Localiza modelos de IA descargados para presentar sus nombres y el espacio que ocupan.
 pub fn find_ai_models(home: &Path) -> Vec<BigItem> {
     let mut items = Vec::new();
 
@@ -144,6 +150,7 @@ pub fn find_ai_models(home: &Path) -> Vec<BigItem> {
     items
 }
 
+/// Reúne las ubicaciones conocidas de Steam para descubrir sus bibliotecas.
 fn steam_roots(home: &Path) -> Vec<PathBuf> {
     let mut roots: Vec<PathBuf> = Vec::new();
     for candidate in [
@@ -161,7 +168,7 @@ fn steam_roots(home: &Path) -> Vec<PathBuf> {
     roots
 }
 
-/// Every Steam library folder (the main one plus extra drives).
+/// Lee las bibliotecas configuradas de Steam para buscar juegos en todos sus discos.
 fn steam_libraries(home: &Path) -> Vec<PathBuf> {
     let mut libraries = Vec::new();
     for root in steam_roots(home) {
@@ -181,6 +188,7 @@ fn steam_libraries(home: &Path) -> Vec<PathBuf> {
     libraries
 }
 
+/// Interpreta los manifiestos de Steam para incluir únicamente instalaciones existentes.
 fn steam_games(home: &Path) -> Vec<BigItem> {
     let mut items = Vec::new();
     for library in steam_libraries(home) {
@@ -210,8 +218,8 @@ fn steam_games(home: &Path) -> Vec<BigItem> {
                 continue;
             }
             let title = get("name").unwrap_or(installdir);
-            // Removing the manifest too makes Steam show the game as not
-            // installed instead of broken.
+            // Quitar también el manifiesto hace que Steam muestre el juego como no
+            // instalado en lugar de roto.
             items.push(BigItem::new(title, vec![folder, manifest]));
         }
         let shaders = steamapps.join("shadercache");
@@ -222,13 +230,14 @@ fn steam_games(home: &Path) -> Vec<BigItem> {
     items
 }
 
+/// Lee las instalaciones de Heroic para incorporar sus juegos al inventario.
 fn heroic_games(home: &Path) -> Vec<BigItem> {
     let mut items = Vec::new();
     for config in [
         home.join(".config/heroic"),
         home.join(".var/app/com.heroicgameslauncher.hgl/config/heroic"),
     ] {
-        // Legendary (Epic) and Nile (Amazon): { "id": { "title", "install_path" } }
+        // Legendary (Epic) y Nile (Amazon): { "id": { "title", "install_path" } }
         for file in [
             config.join("legendaryConfig/legendary/installed.json"),
             config.join("nile_config/nile/installed.json"),
@@ -257,6 +266,7 @@ fn heroic_games(home: &Path) -> Vec<BigItem> {
     items
 }
 
+/// Añade una instalación válida evitando duplicados para mantener fiel el recuento de juegos.
 fn push_install(items: &mut Vec<BigItem>, game: &serde_json::Value, title_keys: &[&str]) {
     let Some(path) = game.get("install_path").and_then(|v| v.as_str()) else {
         return;
@@ -273,12 +283,12 @@ fn push_install(items: &mut Vec<BigItem>, game: &serde_json::Value, title_keys: 
     items.push(BigItem::new(title, vec![path]));
 }
 
+/// Lee un archivo JSON de inventario para interpretar metadatos de lanzadores y modelos.
 fn read_json(path: &Path) -> Option<serde_json::Value> {
     serde_json::from_str(&fs::read_to_string(path).ok()?).ok()
 }
 
-/// `"key" "value"` pairs of a Valve KeyValues text file, in order. Nesting
-/// is ignored: callers only look for unique keys.
+/// Extrae pares clave y valor de VDF para leer los archivos de configuración de Steam.
 fn vdf_pairs(text: &str) -> Vec<(String, String)> {
     let mut pairs = Vec::new();
     for line in text.lines() {
@@ -290,11 +300,13 @@ fn vdf_pairs(text: &str) -> Vec<(String, String)> {
     pairs
 }
 
-/// A single folder name: no separators, not `.` or `..`.
+/// Valida un componente de ruta para impedir que los metadatos desvíen la búsqueda fuera de su
+/// ubicación.
 fn safe_component(name: &str) -> bool {
     !name.is_empty() && name != "." && name != ".." && !name.contains('/')
 }
 
+/// Enumera subdirectorios de una ubicación para descubrir instalaciones y modelos.
 fn read_dirs(path: &Path) -> Vec<PathBuf> {
     let Ok(entries) = fs::read_dir(path) else {
         return Vec::new();
@@ -308,6 +320,7 @@ fn read_dirs(path: &Path) -> Vec<PathBuf> {
     dirs
 }
 
+/// Extrae el nombre de una ruta para identificar el elemento sin mostrar su ubicación completa.
 fn file_name(path: &Path) -> String {
     path.file_name()
         .map(|name| name.to_string_lossy().into_owned())
@@ -319,6 +332,7 @@ mod tests {
     use super::*;
     use tempfile::TempDir;
 
+    /// Verifica que los manifiestos Steam solo aportan instalaciones cuyas carpetas existen.
     #[test]
     fn reads_steam_manifests_and_skips_missing_folders() {
         let home = TempDir::new().unwrap();
@@ -347,6 +361,7 @@ mod tests {
         assert!(games[0].paths[1].ends_with("appmanifest_400.acf"));
     }
 
+    /// Verifica que los modelos de Hugging Face se presentan con nombres reconocibles.
     #[test]
     fn lists_hugging_face_downloads_by_name() {
         let home = TempDir::new().unwrap();
@@ -362,6 +377,7 @@ mod tests {
         assert_eq!(labels, vec!["Hugging Face · Qwen/Qwen3-8B".to_string()]);
     }
 
+    /// Verifica que las raíces enlazadas se asocian con su ubicación real y su disco.
     #[test]
     fn follows_symlinked_roots_to_the_real_disk() {
         let home = TempDir::new().unwrap();
@@ -387,6 +403,7 @@ mod tests {
         assert_eq!(games[0].paths, vec![real_disk.join("games/Portal")]);
     }
 
+    /// Verifica que los juegos independientes no duplican instalaciones de lanzadores.
     #[test]
     fn loose_games_skip_launcher_installs() {
         let home = TempDir::new().unwrap();

@@ -17,6 +17,7 @@ pub enum BrowserType {
 }
 
 impl BrowserType {
+    /// Proporciona el nombre legible del elemento para mostrarlo en la interfaz.
     pub fn display_name(&self) -> &'static str {
         match self {
             Self::Firefox => "Firefox",
@@ -31,6 +32,8 @@ impl BrowserType {
         }
     }
 
+    /// Devuelve el recurso integrado del navegador para mostrar su identidad sin depender del
+    /// tema del escritorio.
     pub fn icon_resource(&self) -> &'static str {
         match self {
             Self::Firefox => "/io/github/wfpaisa/Magnifico/icons/browsers/firefox.svg",
@@ -45,6 +48,7 @@ impl BrowserType {
         }
     }
 
+    /// Selecciona el nombre del icono que representa este elemento en la interfaz.
     pub fn icon_name(&self) -> &'static str {
         match self {
             Self::Firefox => "firefox",
@@ -59,6 +63,8 @@ impl BrowserType {
         }
     }
 
+    /// Reúne los ejecutables conocidos del navegador para detectar su instalación y sus
+    /// procesos.
     fn executable_names(&self) -> &'static [&'static str] {
         match self {
             Self::Firefox => &["firefox", "firefox-esr"],
@@ -73,6 +79,7 @@ impl BrowserType {
         }
     }
 
+    /// Reúne los lanzadores conocidos para reconocer instalaciones del navegador.
     fn desktop_file_names(&self) -> &'static [&'static str] {
         match self {
             Self::Firefox => &[
@@ -119,8 +126,8 @@ impl BrowserType {
         }
     }
 
-    /// Directory name the browser uses under an XDG cache or config home.
-    /// Chromium-based browsers use the same name in both places.
+    /// Proporciona el nombre del directorio del navegador para construir sus ubicaciones de
+    /// datos.
     fn data_dir_name(&self) -> &'static str {
         match self {
             Self::Firefox => "mozilla/firefox",
@@ -135,8 +142,8 @@ impl BrowserType {
         }
     }
 
-    /// Flatpak application ID. Flatpak apps keep their data under
-    /// `~/.var/app/<id>/` instead of the host XDG directories.
+    /// Proporciona el identificador Flatpak para localizar instalaciones aisladas del
+    /// navegador.
     fn flatpak_id(&self) -> &'static str {
         match self {
             Self::Firefox => "org.mozilla.firefox",
@@ -151,9 +158,8 @@ impl BrowserType {
         }
     }
 
-    /// Every location that can hold this browser's cache: the native XDG
-    /// cache, the Flatpak sandbox cache, and the Snap cache where one exists.
-    /// The native location is always first.
+    /// Construye las raíces de caché nativas y aisladas para analizar todas las instalaciones
+    /// conocidas.
     pub fn cache_roots(&self) -> Vec<PathBuf> {
         let name = self.data_dir_name();
         let mut roots = Vec::new();
@@ -176,12 +182,14 @@ impl BrowserType {
         roots
     }
 
+    /// Busca evidencia de instalación para ofrecer reglas de los navegadores disponibles.
     pub fn is_installed(&self) -> bool {
-        // Deliberately require an executable or launcher. A stale profile by
-        // itself must not make an uninstalled browser appear in Settings.
+        // Se exige deliberadamente un ejecutable o un lanzador. Un perfil obsoleto
+        // por sí solo no debe hacer que un navegador no instalado aparezca en Ajustes.
         self.has_executable() || self.has_desktop_entry()
     }
 
+    /// Comprueba si un ejecutable está disponible para detectar una instalación utilizable.
     fn has_executable(&self) -> bool {
         std::env::var_os("PATH")
             .map(|path| {
@@ -194,6 +202,8 @@ impl BrowserType {
             .unwrap_or(false)
     }
 
+    /// Busca un lanzador del navegador para reconocer instalaciones registradas en el
+    /// escritorio.
     fn has_desktop_entry(&self) -> bool {
         let mut data_roots = Vec::new();
         if let Some(data_home) = dirs::data_dir() {
@@ -210,7 +220,7 @@ impl BrowserType {
             ]);
         }
 
-        // System-wide Flatpak and Snap installs.
+        // Instalaciones de Flatpak y Snap para todo el sistema.
         data_roots.extend([
             PathBuf::from("/var/lib/flatpak/exports/share"),
             PathBuf::from("/var/lib/snapd/desktop"),
@@ -224,8 +234,7 @@ impl BrowserType {
         })
     }
 
-    /// Every location that can hold this browser's profiles: native, Flatpak,
-    /// and Snap where one exists. The native location is always first.
+    /// Construye las ubicaciones de configuración para localizar los perfiles del navegador.
     pub fn config_roots(&self) -> Vec<PathBuf> {
         let Some(home) = dirs::home_dir() else {
             return Vec::new();
@@ -253,6 +262,7 @@ impl BrowserType {
         }
     }
 
+    /// Reúne las variantes disponibles para recorrerlas de forma consistente.
     pub fn all() -> &'static [BrowserType] {
         &[
             Self::Firefox,
@@ -267,12 +277,12 @@ impl BrowserType {
         ]
     }
 
-    /// Process names used to detect if this browser is currently running
+    /// Reúne los nombres de proceso para detectar navegadores en ejecución.
     pub fn process_names(&self) -> &'static [&'static str] {
         match self {
             Self::Firefox => &["firefox", "firefox-bin", "firefox-esr"],
             Self::Chrome => &["chrome"],
-            // Snap Chromium's processes are named `chrome`.
+            // Los procesos del Chromium de Snap se llaman `chrome`.
             Self::Chromium => &["chromium", "chromium-browser", "chrome"],
             Self::Brave => &["brave"],
             Self::Edge => &["msedge"],
@@ -283,19 +293,17 @@ impl BrowserType {
         }
     }
 
-    /// Check if this browser has a running process by scanning /proc
+    /// Comprueba los procesos del navegador para evitar limpiar datos que siguen en uso.
     pub fn is_running(&self) -> bool {
         Self::running_browsers().contains(self)
     }
 
-    /// Scan /proc once and return the set of all browser types that are
-    /// currently running. Callers that need to check multiple browsers must
-    /// use this instead of calling `is_running()` per browser to avoid
-    /// re-scanning /proc N times.
+    /// Recorre los procesos una sola vez para obtener todos los navegadores activos sin repetir
+    /// consultas de /proc.
     pub fn running_browsers() -> HashSet<BrowserType> {
-        // Map every known process name to its browsers, case-insensitive. A
-        // name can belong to several browsers (`chrome`); all of them are then
-        // treated as running, which only ever skips cleanup.
+        // Asigna cada nombre de proceso conocido a sus navegadores, sin distinguir
+        // mayúsculas. Un nombre puede pertenecer a varios navegadores (`chrome`); entonces
+        // todos se tratan como en ejecución, lo que como mucho omite la limpieza.
         let mut name_to_browsers: HashMap<String, Vec<BrowserType>> = HashMap::new();
         for browser in Self::all() {
             for name in browser.process_names() {
@@ -312,7 +320,7 @@ impl BrowserType {
         };
 
         for entry in entries.flatten() {
-            // Stop early if we've found every browser we know about.
+            // Detenerse antes si ya encontramos todos los navegadores conocidos.
             if running.len() == Self::all().len() {
                 break;
             }
@@ -320,7 +328,7 @@ impl BrowserType {
             let name = entry.file_name();
             let name_str = name.to_string_lossy();
 
-            // Only check numeric directories (PIDs)
+            // Solo comprobar directorios numéricos (PID)
             if !name_str.chars().all(|c| c.is_ascii_digit()) {
                 continue;
             }
@@ -336,8 +344,8 @@ impl BrowserType {
         running
     }
 
-    /// The kernel truncates `/proc/<pid>/comm` to 15 bytes, so
-    /// `chromium-browser` shows up as `chromium-browse`.
+    /// Normaliza el nombre de proceso al límite de comm de Linux para comparar nombres
+    /// truncados.
     fn comm_key(name: &str) -> String {
         const COMM_LEN: usize = 15;
         let name = name.to_ascii_lowercase();
@@ -360,6 +368,7 @@ pub enum BrowserDataType {
 }
 
 impl BrowserDataType {
+    /// Proporciona el nombre legible del elemento para mostrarlo en la interfaz.
     pub fn display_name(&self) -> &'static str {
         match self {
             Self::Cache => "Cache",
@@ -371,6 +380,7 @@ impl BrowserDataType {
         }
     }
 
+    /// Explica el alcance del elemento para ayudar al usuario a decidir si debe seleccionarlo.
     pub fn description(&self) -> &'static str {
         match self {
             Self::Cache => "Temporary files stored locally. Safe to delete.",
@@ -386,14 +396,20 @@ impl BrowserDataType {
         }
     }
 
+    /// Identifica categorías con datos personales para aplicar la política de limpieza
+    /// correspondiente.
     pub fn is_sensitive(&self) -> bool {
         matches!(self, Self::Cookies | Self::History | Self::SiteData)
     }
 
+    /// Indica si la regla requiere recorrer subdirectorios para abarcar todo su contenido
+    /// objetivo.
     pub fn recurse_directories(&self) -> bool {
         matches!(self, Self::Cache | Self::SiteData | Self::CrashReports)
     }
 
+    /// Proporciona las rutas relativas de la categoría para limitar la limpieza a los datos
+    /// elegidos.
     pub fn relative_paths(&self, browser: BrowserType) -> &'static [&'static str] {
         match browser {
             BrowserType::Firefox => match self {
@@ -451,6 +467,7 @@ impl BrowserDataType {
         }
     }
 
+    /// Reúne las variantes disponibles para recorrerlas de forma consistente.
     pub fn all() -> &'static [BrowserDataType] {
         &[
             Self::Cache,
@@ -473,6 +490,8 @@ pub struct BrowserRule {
 }
 
 impl BrowserRule {
+    /// Inicializa el estado y las dependencias de este componente para gestionar las reglas de
+    /// navegadores.
     pub fn new(browser: BrowserType, data_type: BrowserDataType) -> Self {
         Self {
             id: Uuid::new_v4(),
@@ -483,9 +502,7 @@ impl BrowserRule {
         }
     }
 
-    /// Every root this rule may scan. A custom path replaces the defaults;
-    /// otherwise the native, Flatpak, and Snap locations are all candidates,
-    /// with the native location first.
+    /// Obtiene las rutas aplicables, respetando las ubicaciones personalizadas cuando existen.
     pub fn effective_paths(&self) -> Vec<PathBuf> {
         if let Some(custom) = &self.custom_path {
             return vec![custom.clone()];
@@ -497,6 +514,7 @@ impl BrowserRule {
         }
     }
 
+    /// Construye las reglas iniciales para ofrecer objetivos de limpieza conocidos.
     pub fn defaults() -> Vec<Self> {
         let mut rules = Vec::new();
         for browser in BrowserType::all() {
@@ -510,6 +528,7 @@ impl BrowserRule {
         rules
     }
 
+    /// Proporciona el nombre legible del elemento para mostrarlo en la interfaz.
     pub fn display_name(&self) -> String {
         format!(
             "{} - {}",
@@ -523,6 +542,7 @@ impl BrowserRule {
 mod tests {
     use super::*;
 
+    /// Verifica que los procesos de navegador se reconocen aunque Linux trunque su nombre.
     #[test]
     fn process_names_match_truncated_comm() {
         assert_eq!(
@@ -536,6 +556,7 @@ mod tests {
         assert!(BrowserType::Chromium.process_names().contains(&"chrome"));
     }
 
+    /// Verifica que cada navegador incluye sus ubicaciones Flatpak conocidas.
     #[test]
     fn every_browser_includes_its_flatpak_locations() {
         let home = dirs::home_dir().expect("tests need a home directory");
@@ -558,6 +579,7 @@ mod tests {
         }
     }
 
+    /// Verifica que las rutas nativas mantienen prioridad en la lista de ubicaciones.
     #[test]
     fn native_locations_stay_first() {
         let home = dirs::home_dir().expect("tests need a home directory");
@@ -572,6 +594,7 @@ mod tests {
         );
     }
 
+    /// Verifica que Firefox y Chromium incluyen sus ubicaciones Snap.
     #[test]
     fn snap_locations_are_known_for_firefox_and_chromium() {
         let home = dirs::home_dir().expect("tests need a home directory");
@@ -583,6 +606,7 @@ mod tests {
             .contains(&home.join("snap/chromium/common/chromium")));
     }
 
+    /// Verifica que una ruta personalizada sustituye a todas las ubicaciones predeterminadas.
     #[test]
     fn a_custom_path_replaces_every_default_location() {
         let mut rule = BrowserRule::new(BrowserType::Chrome, BrowserDataType::Cookies);

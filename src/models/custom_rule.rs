@@ -10,6 +10,7 @@ pub enum DeletionMode {
 }
 
 impl DeletionMode {
+    /// Proporciona el nombre legible del elemento para mostrarlo en la interfaz.
     pub fn display_name(&self) -> &'static str {
         match self {
             Self::FilesOnly => "Files Only",
@@ -17,6 +18,7 @@ impl DeletionMode {
         }
     }
 
+    /// Explica el alcance del elemento para ayudar al usuario a decidir si debe seleccionarlo.
     pub fn description(&self) -> &'static str {
         match self {
             Self::FilesOnly => "Delete files but keep folder structure",
@@ -33,24 +35,27 @@ pub struct CustomRule {
     pub path: PathBuf,
     pub deletion_mode: DeletionMode,
     pub enabled: bool,
-    /// Optional file pattern filter (e.g., "*.log", "*.tmp")
+    /// Filtro opcional de patrón de archivos (p. ej., "*.log", "*.tmp")
     pub file_pattern: Option<String>,
-    /// Minimum file age in days (0 = no restriction)
+    /// Edad mínima de los archivos en días (0 = sin restricción)
     pub min_age_days: u32,
-    /// When set, instead of cleaning `path` directly, search every
-    /// subdirectory of `path` for folders with this exact name and treat
-    /// each match as a cleanup target (e.g., "target" build folders).
+    /// Si se establece, en lugar de limpiar `path` directamente, busca en cada
+    /// subdirectorio de `path` carpetas con este nombre exacto y trata cada
+    /// coincidencia como un objetivo de limpieza (p. ej., carpetas de compilación "target").
     #[serde(default)]
     pub subfolder_name: Option<String>,
-    /// Subfolder search only: accept a match only when it is a Cargo build
-    /// folder, i.e. the matched folder (or the folder the pattern starts
-    /// at, for patterns like "target/debug") holds the `CACHEDIR.TAG` file
-    /// Cargo writes. Folders that merely share the name are left alone.
+    /// Solo para la búsqueda por subcarpetas: acepta una coincidencia únicamente cuando es
+    /// una carpeta de compilación de Cargo, es decir, la carpeta coincidente (o la carpeta
+    /// donde el patrón empieza, para patrones como "target/debug") contiene el archivo
+    /// `CACHEDIR.TAG` que escribe Cargo. Las carpetas que solo comparten el nombre se dejan
+    /// intactas.
     #[serde(default)]
     pub cargo_only: bool,
 }
 
 impl CustomRule {
+    /// Inicializa el estado y las dependencias de este componente para gestionar las reglas
+    /// personalizadas.
     pub fn new(name: impl Into<String>, path: impl Into<PathBuf>) -> Self {
         Self {
             id: Uuid::new_v4(),
@@ -66,8 +71,8 @@ impl CustomRule {
         }
     }
 
-    /// True when this rule searches a directory tree for subfolders
-    /// matching `subfolder_name` instead of cleaning `path` directly.
+    /// Comprueba que hay un patrón de subcarpetas utilizable para activar la búsqueda por
+    /// coincidencias.
     pub fn is_subfolder_search(&self) -> bool {
         self.subfolder_name
             .as_deref()
@@ -75,6 +80,7 @@ impl CustomRule {
             .is_some_and(|name| !name.is_empty())
     }
 
+    /// Expande la ruta configurada para localizar los datos reales del usuario.
     pub fn expanded_path(&self) -> Option<PathBuf> {
         let path_str = self.path.to_string_lossy();
         if path_str.starts_with("~/") {
@@ -91,6 +97,7 @@ impl CustomRule {
 mod tests {
     use super::*;
 
+    /// Verifica que las reglas antiguas sin patrón de subcarpetas siguen cargándose.
     #[test]
     fn legacy_json_without_subfolder_name_still_loads() {
         let json = r#"{
@@ -111,6 +118,7 @@ mod tests {
         assert!(!rule.cargo_only);
     }
 
+    /// Verifica que un patrón vacío no activa la búsqueda de subcarpetas.
     #[test]
     fn blank_subfolder_names_do_not_enable_search_mode() {
         let mut rule = CustomRule::new("Rule", "/tmp/x");

@@ -1,4 +1,4 @@
-//! A common loading state for disk inventories.
+//! Un estado de carga común para los inventarios de disco.
 use crate::i18n::tr;
 use gtk4::prelude::*;
 
@@ -9,6 +9,8 @@ pub struct ScanLoading {
     spinner: super::cleanup_fx::Spinner,
 }
 impl ScanLoading {
+    /// Inicializa el estado y las dependencias de este componente para gestionar el indicador
+    /// de carga.
     pub fn new(content: &impl IsA<gtk4::Widget>, phase: &str) -> (Self, gtk4::Stack) {
         let stack = gtk4::Stack::new();
         stack.set_transition_type(gtk4::StackTransitionType::Crossfade);
@@ -19,8 +21,8 @@ impl ScanLoading {
         let loading = gtk4::Box::new(gtk4::Orientation::Vertical, 12);
         loading.set_valign(gtk4::Align::Center);
         loading.set_halign(gtk4::Align::Center);
-        // Drawn on the frame clock, so it turns even when the icon theme's
-        // spinner animation does not.
+        // Se dibuja en el reloj de fotogramas, así que gira incluso cuando la
+        // animación del spinner del tema de iconos no lo hace.
         let spinner = super::cleanup_fx::Spinner::new(48);
         spinner.set_spinning(true);
         loading.append(spinner.widget());
@@ -39,6 +41,8 @@ impl ScanLoading {
             stack,
         )
     }
+    /// Envuelve el contenido con el indicador de carga para compartir su presentación entre
+    /// páginas.
     pub fn wrap(container: &gtk4::Box, phase: &str) -> Self {
         let content = gtk4::Box::new(gtk4::Orientation::Vertical, container.spacing());
         while let Some(child) = container.first_child() {
@@ -49,6 +53,7 @@ impl ScanLoading {
         container.append(&stack);
         view
     }
+    /// Activa o desactiva el indicador para reflejar el estado del análisis.
     pub fn set_loading(&self, loading: bool, phase: &str) {
         if let (Some(label), Some(stack)) = (self.phase.upgrade(), self.stack.upgrade()) {
             label.set_text(&tr(phase));

@@ -14,6 +14,7 @@ pub struct Entry {
 
 const ATTRIBUTES: &str = "standard::name,standard::display-name,standard::type,standard::size,id::file,etag::value,trash::orig-path,trash::deletion-date";
 
+/// Obtiene la identidad del objetivo para comprobar que coincide con el elemento revisado.
 fn identity(info: &gio::FileInfo) -> String {
     [
         "id::file",
@@ -31,6 +32,8 @@ fn identity(info: &gio::FileInfo) -> String {
     .join("\n")
 }
 
+/// Enumera el contenido de la papelera para localizar las entradas que se van a medir o
+/// retirar.
 fn children(file: &gio::File) -> Result<Vec<(gio::File, gio::FileInfo)>, glib::Error> {
     let list = file.enumerate_children(
         ATTRIBUTES,
@@ -44,6 +47,7 @@ fn children(file: &gio::File) -> Result<Vec<(gio::File, gio::FileInfo)>, glib::E
     Ok(entries)
 }
 
+/// Mide el contenido de la papelera para mostrar el espacio que sigue ocupado.
 fn bytes(file: &gio::File, info: &gio::FileInfo) -> Result<u64, glib::Error> {
     if info.file_type() == gio::FileType::Directory {
         children(file)?.iter().try_fold(0u64, |sum, (file, info)| {
@@ -54,6 +58,7 @@ fn bytes(file: &gio::File, info: &gio::FileInfo) -> Result<u64, glib::Error> {
     }
 }
 
+/// Cuenta las entradas de la papelera para informar de su contenido actual.
 pub fn entries() -> Result<Vec<Entry>, glib::Error> {
     let local = super::cleanup_trash::entries().unwrap_or_default();
     children(&gio::File::for_uri("trash:///"))?
@@ -85,6 +90,8 @@ pub fn entries() -> Result<Vec<Entry>, glib::Error> {
         .collect()
 }
 
+/// Elimina el contenido autorizado sin seguir enlaces para no alcanzar datos externos a la
+/// papelera.
 fn remove(file: &gio::File) -> Result<(), glib::Error> {
     let kind = file.query_file_type(
         gio::FileQueryInfoFlags::NOFOLLOW_SYMLINKS,
@@ -98,12 +105,13 @@ fn remove(file: &gio::File) -> Result<(), glib::Error> {
     file.delete(None::<&gio::Cancellable>)
 }
 
-/// Delete only the entries reviewed in the sheet, never new arrivals or the root.
+/// Elimina solo las entradas revisadas en la hoja, nunca las que llegan después ni la raíz.
 pub struct EmptyResult {
     pub errors: Vec<String>,
     pub removed: Vec<String>,
     pub bytes: u64,
 }
+/// Vacía la papelera y devuelve sus resultados para actualizar los indicadores de espacio.
 pub fn empty(entries: &[Entry], progress: &super::CleanProgress) -> EmptyResult {
     let mut errors = Vec::new();
     let mut removed = Vec::new();
@@ -130,7 +138,7 @@ pub fn empty(entries: &[Entry], progress: &super::CleanProgress) -> EmptyResult 
             ));
             continue;
         }
-        // Home-trash entries retain the existing inode and metadata revalidation.
+        // Las entradas de la papelera de inicio conservan su inodo y la revalidación de metadatos.
         let deletion = if let Some(local) = &entry.local {
             if super::cleanup_trash::delete(vec![local.clone()]) == 0 {
                 Ok(())
@@ -165,6 +173,7 @@ pub fn empty(entries: &[Entry], progress: &super::CleanProgress) -> EmptyResult 
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// Verifica que la eliminación no sigue enlaces hacia fuera del directorio.
     #[test]
     fn deletion_does_not_follow_links_out_of_a_directory() {
         let dir = tempfile::tempdir().unwrap();

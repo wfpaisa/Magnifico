@@ -1,12 +1,12 @@
-//! The groups a dashboard scan is split into, with the plain-language facts
-//! the overview and the review list show for each.
+//! Los grupos en que se divide el análisis del panel, con los datos en lenguaje
+//! sencillo que el resumen y la lista de revisión muestran de cada uno.
 
-/// How careful the user should be before cleaning a category.
+/// Cuánta cautela debe tener el usuario antes de limpiar una categoría.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Safety {
-    /// Rebuilt automatically by the system or the app that made it.
+    /// Se reconstruye automáticamente por el sistema o la aplicación que lo creó.
     Safe,
-    /// May hold something the user wants (logins, own folders).
+    /// Puede contener algo que el usuario quiere (sesiones, carpetas propias).
     ReviewFirst,
 }
 
@@ -14,12 +14,12 @@ pub enum Safety {
 pub enum ScanCategory {
     System,
     Applications,
-    /// Download and build caches of programming tools (cargo, npm, pip…).
+    /// Cachés de descarga y compilación de herramientas de programación (cargo, npm, pip…).
     DevTools,
     Logs,
     Browsers,
     Custom,
-    /// Build and dependency folders of projects nobody has touched lately.
+    /// Carpetas de compilación y dependencias de proyectos que nadie ha tocado últimamente.
     Projects,
 }
 
@@ -34,6 +34,7 @@ impl ScanCategory {
         Self::Custom,
     ];
 
+    /// Proporciona el título visible para identificar este elemento en la interfaz.
     pub fn title(self) -> &'static str {
         match self {
             Self::System => "System Junk",
@@ -46,6 +47,8 @@ impl ScanCategory {
         }
     }
 
+    /// Explica qué contiene la categoría para que el usuario entienda el alcance de su
+    /// limpieza.
     pub fn explanation(self) -> &'static str {
         match self {
             Self::System => "Temporary files, thumbnails, crash reports, package caches and the trash.",
@@ -58,6 +61,7 @@ impl ScanCategory {
         }
     }
 
+    /// Selecciona el nombre del icono que representa este elemento en la interfaz.
     pub fn icon_name(self) -> &'static str {
         match self {
             Self::System => "sidebar/user-system",
@@ -70,6 +74,8 @@ impl ScanCategory {
         }
     }
 
+    /// Asigna el nivel de seguridad de la categoría para orientar su selección inicial y
+    /// revisión.
     pub fn safety(self) -> Safety {
         match self {
             Self::System | Self::Applications | Self::DevTools | Self::Logs => Safety::Safe,
@@ -77,7 +83,7 @@ impl ScanCategory {
         }
     }
 
-    /// Bar and dot colour (GNOME palette, readable on light and dark).
+    /// Proporciona el color de la categoría para mantener su identidad en mapas y resúmenes.
     pub fn color(self) -> (f64, f64, f64) {
         let hex = match self {
             Self::System => 0x3584e4,
@@ -95,7 +101,7 @@ impl ScanCategory {
         )
     }
 
-    /// Sidebar page that holds this category's rules, if any.
+    /// Asocia la categoría a su página para permitir navegar desde el resumen del análisis.
     pub fn page_name(self) -> Option<&'static str> {
         match self {
             Self::System => Some("system"),

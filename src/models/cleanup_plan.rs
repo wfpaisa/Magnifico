@@ -1,26 +1,27 @@
-//! What the cleanup screen offers: everything found, grouped by concept
-//! (system junk, Rust builds, games…) and ranked by what deleting it costs
-//! the user. The screen only flips `selected` flags; this module does the
-//! arithmetic.
+//! Lo que ofrece la pantalla de limpieza: todo lo encontrado, agrupado por concepto
+//! (basura del sistema, compilaciones de Rust, juegos…) y ordenado por lo que cuesta
+//! al usuario borrarlo. La pantalla solo alterna las marcas `selected`; este módulo
+//! hace la aritmética.
 
 use super::ScanResult;
 use std::collections::HashSet;
 use std::path::PathBuf;
 
-/// What happens after deleting something, from harmless to costly.
+/// Qué ocurre tras borrar algo, de inofensivo a costoso.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Impact {
-    /// Rebuilt on its own; nothing to notice.
+    /// Se reconstruye por sí solo; nada que notar.
     Free,
-    /// Comes back the next time a project is built; that build is slower.
+    /// Vuelve la próxima vez que se compile un proyecto; esa compilación es más lenta.
     Rebuild,
-    /// Has to be downloaded again, using time and data.
+    /// Hay que descargarlo de nuevo, gastando tiempo y datos.
     Redownload,
 }
 
 impl Impact {
     pub const ALL: [Impact; 3] = [Self::Free, Self::Rebuild, Self::Redownload];
 
+    /// Proporciona el título visible para identificar este elemento en la interfaz.
     pub fn title(self) -> &'static str {
         match self {
             Self::Free => "No Impact",
@@ -29,6 +30,7 @@ impl Impact {
         }
     }
 
+    /// Explica brevemente el grupo para orientar la selección de elementos del plan.
     pub fn hint(self) -> &'static str {
         match self {
             Self::Free => "Comes back on its own",
@@ -37,6 +39,7 @@ impl Impact {
         }
     }
 
+    /// Selecciona el nombre del icono que representa este elemento en la interfaz.
     pub fn icon_name(self) -> &'static str {
         match self {
             Self::Free => "pc-magnifico-free-symbolic",
@@ -45,7 +48,7 @@ impl Impact {
         }
     }
 
-    /// CSS class carrying the tier colour (see `style.css`).
+    /// Proporciona la clase visual del grupo para aplicar su estilo de forma consistente.
     pub fn css_class(self) -> &'static str {
         match self {
             Self::Free => "impact-free",
@@ -71,6 +74,7 @@ pub enum GroupKind {
 }
 
 impl GroupKind {
+    /// Proporciona el título visible para identificar este elemento en la interfaz.
     pub fn title(self) -> &'static str {
         match self {
             Self::System => "System",
@@ -87,6 +91,7 @@ impl GroupKind {
         }
     }
 
+    /// Selecciona el nombre del icono que representa este elemento en la interfaz.
     pub fn icon_name(self) -> &'static str {
         match self {
             Self::System => "sidebar/user-system",
@@ -103,6 +108,8 @@ impl GroupKind {
         }
     }
 
+    /// Clasifica las consecuencias de la limpieza para ordenar y seleccionar los objetivos
+    /// según su impacto.
     pub fn impact(self) -> Impact {
         match self {
             Self::System
@@ -116,8 +123,7 @@ impl GroupKind {
         }
     }
 
-    /// Plain-language answers for the hover card: what it is, what
-    /// happens if it goes, and how it comes back.
+    /// Explica qué representa el elemento y qué implica retirarlo para facilitar su revisión.
     pub fn explanation(self) -> [&'static str; 3] {
         match self {
             Self::System => [
@@ -182,24 +188,26 @@ impl GroupKind {
 #[derive(Debug, Clone)]
 pub struct PlanItem {
     pub label: String,
-    /// Shown as a tooltip: where it lives.
+    /// Se muestra como tooltip: dónde vive.
     pub detail: String,
     pub result: ScanResult,
-    /// Changed recently: the user is probably working on it, so it is never
-    /// picked by the goal slider. It can still be ticked by hand.
+    /// Modificado recientemente: probablemente el usuario está trabajando en él, así que
+    /// nunca lo elige el deslizador de meta. Aun así puede marcarse a mano.
     pub pinned: bool,
-    /// A running program uses it: it cannot be ticked at all.
+    /// Un programa en ejecución lo usa: no puede marcarse en absoluto.
     pub busy: bool,
     pub selected: bool,
-    /// The label is fixed English text (a rule name), not a file name, so
-    /// the screen may translate it.
+    /// La etiqueta es texto fijo en inglés (un nombre de regla), no un nombre de archivo,
+    /// así que la pantalla puede traducirla.
     pub translatable: bool,
-    /// Where the item lives when that is not the home folder's disk, such
-    /// as `/home2`. Freeing it does not free space on the home disk.
+    /// Dónde vive el elemento cuando no es el disco de la carpeta personal, como
+    /// `/home2`. Liberarlo no libera espacio en el disco personal.
     pub disk: Option<String>,
 }
 
 impl PlanItem {
+    /// Construye el estado del plan con sus datos iniciales; al agrupar, descarta grupos vacíos
+    /// y ordena elementos por tamaño y grupos por impacto para facilitar la revisión.
     pub fn new(label: impl Into<String>, detail: impl Into<String>, result: ScanResult) -> Self {
         Self {
             label: label.into(),
@@ -213,25 +221,32 @@ impl PlanItem {
         }
     }
 
+    /// Construye un texto traducible para presentar las explicaciones del plan en el idioma
+    /// activo.
     pub fn translatable(mut self) -> Self {
         self.translatable = true;
         self
     }
 
+    /// Suma el tamaño de los objetivos del elemento o grupo para calcular su aportación al
+    /// plan.
     pub fn size(&self) -> u64 {
         self.result.total_size
     }
 
-    /// Counted against the home disk.
+    /// Comprueba si el elemento pertenece al disco personal para atribuir correctamente el
+    /// espacio recuperable.
     pub fn on_home_disk(&self) -> bool {
         self.disk.is_none()
     }
 
+    /// Indica si el elemento puede seleccionarse para impedir limpiar objetivos bloqueados.
     pub fn can_select(&self) -> bool {
         !self.busy
     }
 
-    /// Picked by the goal slider and by ticking a whole group.
+    /// Comprueba si el elemento permite selección automática para excluir objetivos que
+    /// requieren revisión.
     pub fn auto_selectable(&self) -> bool {
         !self.busy && !self.pinned
     }
@@ -244,15 +259,19 @@ pub struct PlanGroup {
 }
 
 impl PlanGroup {
+    /// Clasifica las consecuencias de la limpieza para ordenar y seleccionar los objetivos
+    /// según su impacto.
     pub fn impact(&self) -> Impact {
         self.kind.impact()
     }
 
+    /// Suma el tamaño de los objetivos del elemento o grupo para calcular su aportación al
+    /// plan.
     pub fn size(&self) -> u64 {
         self.items.iter().map(PlanItem::size).sum()
     }
 
-    /// What ticking the whole group would free.
+    /// Suma los bytes ofrecidos para mostrar el espacio disponible para selección.
     pub fn offered_size(&self) -> u64 {
         self.items
             .iter()
@@ -261,6 +280,7 @@ impl PlanGroup {
             .sum()
     }
 
+    /// Suma los bytes seleccionados para estimar el alcance actual de la limpieza.
     pub fn selected_size(&self) -> u64 {
         self.items
             .iter()
@@ -269,7 +289,7 @@ impl PlanGroup {
             .sum()
     }
 
-    /// What the group holds on the home disk.
+    /// Calcula los bytes del disco personal para no mezclar su ocupación con otros volúmenes.
     pub fn home_size(&self) -> u64 {
         self.items
             .iter()
@@ -278,6 +298,7 @@ impl PlanGroup {
             .sum()
     }
 
+    /// Suma los bytes seleccionados del disco personal para estimar su recuperación específica.
     pub fn home_selected_size(&self) -> u64 {
         self.items
             .iter()
@@ -286,7 +307,7 @@ impl PlanGroup {
             .sum()
     }
 
-    /// What the group holds on `disk` (`None`: the home disk).
+    /// Calcula el tamaño de un disco concreto para separar los objetivos por volumen.
     pub fn size_on(&self, disk: Option<&str>) -> u64 {
         self.items
             .iter()
@@ -295,6 +316,8 @@ impl PlanGroup {
             .sum()
     }
 
+    /// Calcula los bytes seleccionados en un disco concreto para presentar su recuperación
+    /// prevista.
     pub fn selected_on(&self, disk: Option<&str>) -> u64 {
         self.items
             .iter()
@@ -303,7 +326,8 @@ impl PlanGroup {
             .sum()
     }
 
-    /// Other disks the group has items on, in first-seen order.
+    /// Agrupa los objetivos de otros discos para mostrar sus tamaños aparte del volumen
+    /// personal.
     pub fn other_disks(&self) -> Vec<&str> {
         let mut disks: Vec<&str> = Vec::new();
         for disk in self.items.iter().filter_map(|item| item.disk.as_deref()) {
@@ -314,10 +338,12 @@ impl PlanGroup {
         disks
     }
 
+    /// Cuenta los elementos seleccionados para actualizar el resumen del plan.
     pub fn selected_count(&self) -> usize {
         self.items.iter().filter(|item| item.selected).count()
     }
 
+    /// Cuenta los elementos disponibles para informar del alcance revisable del plan.
     pub fn offered_count(&self) -> usize {
         self.items
             .iter()
@@ -325,7 +351,8 @@ impl PlanGroup {
             .count()
     }
 
-    /// All, some or none of the offered items ticked.
+    /// Resume la selección del grupo para mostrar si está vacío, parcial o completamente
+    /// marcado.
     pub fn state(&self) -> Tick {
         tick(
             self.selected_size(),
@@ -334,7 +361,7 @@ impl PlanGroup {
         )
     }
 
-    /// Tick every offered item, or untick everything.
+    /// Cambia la selección de los elementos permitidos para aplicar una acción de grupo.
     pub fn set_all(&mut self, on: bool) {
         for item in &mut self.items {
             item.selected = on && item.auto_selectable();
@@ -349,6 +376,7 @@ pub enum Tick {
     All,
 }
 
+/// Cambia la selección de un elemento para reflejar la decisión individual del usuario.
 fn tick(selected: u64, offered: u64, selected_count: usize) -> Tick {
     if selected_count == 0 {
         Tick::None
@@ -365,8 +393,8 @@ pub struct CleanupPlan {
 }
 
 impl CleanupPlan {
-    /// Keep groups with something in them, items largest first, groups in
-    /// impact order then largest first.
+    /// Construye el estado del plan con sus datos iniciales; al agrupar, descarta grupos vacíos
+    /// y ordena elementos por tamaño y grupos por impacto para facilitar la revisión.
     pub fn new(groups: Vec<PlanGroup>) -> Self {
         let mut groups: Vec<PlanGroup> = groups
             .into_iter()
@@ -383,15 +411,17 @@ impl CleanupPlan {
         Self { groups }
     }
 
+    /// Comprueba si el plan carece de objetivos para evitar mostrar acciones sin contenido.
     pub fn is_empty(&self) -> bool {
         self.groups.is_empty()
     }
 
+    /// Suma el tamaño del plan para presentar su espacio total.
     pub fn total_size(&self) -> u64 {
         self.groups.iter().map(PlanGroup::size).sum()
     }
 
-    /// Drop cleaned paths, keeping the order and selection of what is left.
+    /// Retira los elementos limpiados y conserva los fallidos para reflejar el resultado real.
     pub fn remove_cleaned(&mut self, cleaned_paths: &HashSet<PathBuf>) {
         if cleaned_paths.is_empty() {
             return;
@@ -405,19 +435,24 @@ impl CleanupPlan {
         self.groups.retain(|group| !group.items.is_empty());
     }
 
+    /// Suma los bytes ofrecidos para mostrar el espacio disponible para selección.
     pub fn offered_size(&self) -> u64 {
         self.groups.iter().map(PlanGroup::offered_size).sum()
     }
 
+    /// Suma los objetivos del disco personal para mantener separado el espacio de otros
+    /// volúmenes.
     pub fn home_total_size(&self) -> u64 {
         self.groups.iter().map(PlanGroup::home_size).sum()
     }
 
+    /// Suma los bytes seleccionados del disco personal para estimar su recuperación específica.
     pub fn home_selected_size(&self) -> u64 {
         self.groups.iter().map(PlanGroup::home_selected_size).sum()
     }
 
-    /// Disks other than the home one that hold items, in first-seen order.
+    /// Agrupa los objetivos de otros discos para mostrar sus tamaños aparte del volumen
+    /// personal.
     pub fn other_disks(&self) -> Vec<String> {
         let mut disks: Vec<String> = Vec::new();
         for group in &self.groups {
@@ -430,7 +465,7 @@ impl CleanupPlan {
         disks
     }
 
-    /// Selected bytes on each disk other than the home one.
+    /// Resume la selección de otros discos para mostrar su recuperación prevista por separado.
     pub fn other_disks_selected(&self) -> Vec<(String, u64)> {
         let mut disks: Vec<(String, u64)> = Vec::new();
         for item in self.groups.iter().flat_map(|group| &group.items) {
@@ -445,11 +480,12 @@ impl CleanupPlan {
         disks
     }
 
+    /// Suma los bytes seleccionados para estimar el alcance actual de la limpieza.
     pub fn selected_size(&self) -> u64 {
         self.groups.iter().map(PlanGroup::selected_size).sum()
     }
 
-    /// Everything without impact: the starting goal.
+    /// Suma los objetivos sin impacto para proponer una meta inicial conservadora.
     pub fn default_goal(&self) -> u64 {
         self.groups
             .iter()
@@ -458,6 +494,7 @@ impl CleanupPlan {
             .sum()
     }
 
+    /// Suma los bytes seleccionados de un nivel de impacto para actualizar sus indicadores.
     pub fn impact_selected_size(&self, impact: Impact) -> u64 {
         self.groups
             .iter()
@@ -466,6 +503,7 @@ impl CleanupPlan {
             .sum()
     }
 
+    /// Suma los bytes disponibles de un nivel de impacto para informar de su alcance.
     pub fn impact_offered_size(&self, impact: Impact) -> u64 {
         self.groups
             .iter()
@@ -474,6 +512,7 @@ impl CleanupPlan {
             .sum()
     }
 
+    /// Resume la selección de un nivel de impacto para representar su estado de marcado.
     pub fn impact_state(&self, impact: Impact) -> Tick {
         let count = self
             .groups
@@ -488,6 +527,8 @@ impl CleanupPlan {
         )
     }
 
+    /// Aplica una selección a los elementos permitidos de un nivel de impacto para facilitar
+    /// acciones agrupadas.
     pub fn set_impact(&mut self, impact: Impact, on: bool) {
         for group in &mut self.groups {
             if group.impact() == impact {
@@ -496,8 +537,8 @@ impl CleanupPlan {
         }
     }
 
-    /// Pick the least costly items first (by impact, then largest) until
-    /// `goal` bytes are reached. Pinned and busy items are never picked.
+    /// Selecciona por menor impacto y luego mayor tamaño hasta alcanzar la meta; omite
+    /// objetivos fijados u ocupados para respetar sus protecciones.
     pub fn apply_goal(&mut self, goal: u64) {
         let mut order: Vec<(Impact, u64, usize, usize)> = Vec::new();
         for (g, group) in self.groups.iter_mut().enumerate() {
@@ -519,9 +560,8 @@ impl CleanupPlan {
         }
     }
 
-    /// Ticked items, split into what may hold private data (cleaned with
-    /// the user's removal method) and regenerable bulk (builds, games,
-    /// models) that is simply unlinked.
+    /// Separa los datos potencialmente privados, sujetos al método del usuario, de
+    /// compilaciones, juegos y modelos regenerables que se desvinculan directamente.
     pub fn selected_results(&self) -> (ScanResult, ScanResult) {
         let mut private = ScanResult::new();
         let mut bulk = ScanResult::new();
@@ -545,6 +585,8 @@ mod tests {
     use crate::models::FileEntry;
     use std::path::PathBuf;
 
+    /// Construye un elemento de prueba para comprobar cálculos y selección del plan sin
+    /// analizar archivos reales.
     fn item(name: &str, size: u64) -> PlanItem {
         let mut result = ScanResult::new();
         result.add_file(FileEntry::new(
@@ -556,6 +598,7 @@ mod tests {
         PlanItem::new(name, name, result)
     }
 
+    /// Verifica que los objetivos de otro volumen no aumentan los bytes del disco personal.
     #[test]
     fn items_on_another_disk_do_not_count_for_the_home_disk() {
         let mut away = item("game", 100);
@@ -577,6 +620,7 @@ mod tests {
         assert_eq!(plan.groups[0].other_disks(), vec!["/home2"]);
     }
 
+    /// Construye un plan de prueba para verificar su agrupación y política de selección.
     fn plan() -> CleanupPlan {
         let mut pinned = item("active", 500);
         pinned.pinned = true;
@@ -596,6 +640,7 @@ mod tests {
         ])
     }
 
+    /// Verifica que el plan ordena grupos por impacto y descarta los elementos vacíos.
     #[test]
     fn orders_groups_by_impact_and_drops_empty_items() {
         let plan = plan();
@@ -608,6 +653,8 @@ mod tests {
         assert_eq!(plan.default_goal(), 150);
     }
 
+    /// Verifica que la meta prioriza objetivos de menor impacto y respeta los elementos
+    /// fijados.
     #[test]
     fn goal_takes_cheapest_first_and_skips_pinned() {
         let mut plan = plan();
@@ -623,6 +670,7 @@ mod tests {
         assert_eq!(plan.selected_size(), 150 + 300 + 1000);
     }
 
+    /// Verifica que el estado de grupo y la separación de resultados reflejan la selección.
     #[test]
     fn group_state_and_split_results() {
         let mut plan = plan();
@@ -635,6 +683,8 @@ mod tests {
         assert_eq!(bulk.total_size, 300);
     }
 
+    /// Verifica que los elementos limpiados y grupos vacíos desaparecen sin modificar las demás
+    /// selecciones.
     #[test]
     fn cleaned_items_and_empty_groups_disappear_without_reselecting() {
         let mut plan = plan();
@@ -658,6 +708,7 @@ mod tests {
         assert_eq!(plan.selected_size(), 0);
     }
 
+    /// Verifica que una limpieza parcial conserva fallos y omisiones y recalcula sus recuentos.
     #[test]
     fn partial_cleanup_keeps_failed_and_skipped_paths_and_recomputes_counts() {
         let mut remaining = item("removed", 100);
@@ -711,6 +762,8 @@ mod tests {
         assert!(bulk.is_empty());
     }
 
+    /// Verifica que retirar una carpeta cubre sus descendientes sin confundir nombres de
+    /// carpetas vecinas.
     #[test]
     fn cleaned_parent_removes_descendants_without_matching_sibling_prefixes() {
         let mut plan = CleanupPlan::new(vec![PlanGroup {
@@ -732,6 +785,7 @@ mod tests {
         assert_eq!(plan.selected_size(), 0);
     }
 
+    /// Verifica que un directorio vacío que no pudo retirarse sigue presente en el plan.
     #[test]
     fn failed_empty_directory_stays_in_the_plan() {
         let mut remaining = item("removed", 100);

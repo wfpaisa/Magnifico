@@ -17,6 +17,8 @@ pub struct ScanOptions {
 }
 
 impl Default for ScanOptions {
+    /// Construye los valores iniciales de este tipo para disponer de una configuración de
+    /// referencia en el análisis de candidatos.
     fn default() -> Self {
         Self {
             log_retention_days: 30,
@@ -31,19 +33,25 @@ pub struct Scanner {
 }
 
 impl Scanner {
+    /// Inicializa el estado y las dependencias de este componente para gestionar el análisis de
+    /// candidatos.
     pub fn new() -> Self {
         Self::with_options(ScanOptions::default())
     }
 
+    /// Crea un analizador con las opciones indicadas para adaptar los objetivos y filtros del
+    /// recorrido.
     pub fn with_options(options: ScanOptions) -> Self {
         Self::with_options_and_cancellation(options, Arc::new(AtomicBool::new(false)))
     }
 
+    /// Configura el análisis y su señal de cancelación; desactiva el seguimiento de enlaces de
+    /// directorio para no salir de la raíz.
     pub fn with_options_and_cancellation(options: ScanOptions, cancelled: Arc<AtomicBool>) -> Self {
         let security = SecurityAuditor::new();
-        // Following directory symlinks allows a lexical cleanup path to escape
-        // its scanned root. This unsafe mode is intentionally disabled even
-        // when loading an older configuration that requested it.
+        // Seguir enlaces simbólicos de directorio permite que una ruta de limpieza léxica
+        // escape de su raíz analizada. Este modo inseguro se desactiva de forma intencionada
+        // incluso al cargar una configuración antigua que lo pedía.
         Self {
             security,
             log_retention_days: options.log_retention_days.max(1),
@@ -51,20 +59,23 @@ impl Scanner {
         }
     }
 
+    /// Consulta la señal compartida para detener el recorrido cuando se solicita cancelarlo.
     fn is_cancelled(&self) -> bool {
         self.cancelled.load(Ordering::Relaxed)
     }
 
-    /// The flag that stops this scan, for helpers that walk on their own.
+    /// Expone la señal de cancelación a los ayudantes que realizan sus propios recorridos.
     pub(crate) fn cancellation(&self) -> &AtomicBool {
         &self.cancelled
     }
 
+    /// Analiza las reglas de navegadores y omite los que están en ejecución para no ofrecer
+    /// datos que no se limpiarán.
     pub fn scan_browser_rules(&self, rules: &[BrowserRule]) -> ScanResult {
-        // Pre-compute which browsers are currently running to prevent
-        // cleaning SQLite databases (History, Cookies) while in use.
-        // `running_browsers()` walks /proc exactly once; calling
-        // `is_running()` per browser would walk it nine times.
+        // Precalcula qué navegadores están en ejecución para no limpiar bases de datos
+        // SQLite (historial, cookies) mientras están en uso.
+        // `running_browsers()` recorre /proc exactamente una vez; llamar a
+        // `is_running()` por navegador lo recorrería nueve veces.
         let running_browsers: HashSet<BrowserType> = BrowserType::running_browsers();
         let installed_browsers: HashSet<BrowserType> = BrowserType::all()
             .iter()
@@ -97,8 +108,9 @@ impl Scanner {
                     return result;
                 }
 
-                // The cleaner skips every file of a running browser, so the
-                // scan must too, or it reports space that cleanup won't free.
+                // El limpiador omite cada archivo de un navegador en ejecución, así que el
+                // análisis también debe hacerlo, o informará de espacio que la limpieza no
+                // liberará.
                 if running_browsers.contains(&rule.browser) {
                     result.add_skipped(
                         primary,
@@ -154,10 +166,8 @@ impl Scanner {
         result
     }
 
-    /// Pick which browser roots to scan. Only roots that exist are scanned,
-    /// so a native install does not report missing Flatpak or Snap folders.
-    /// When none exist, the first (native or custom) root is kept so the
-    /// result still explains that the path does not exist.
+    /// Conserva las raíces existentes del navegador; si ninguna existe, mantiene la primera
+    /// para poder explicar la ausencia de datos.
     fn browser_scan_roots(candidates: Vec<PathBuf>) -> Vec<PathBuf> {
         let existing: Vec<PathBuf> = candidates
             .iter()
@@ -171,6 +181,8 @@ impl Scanner {
         }
     }
 
+    /// Explica por qué un objetivo de navegador no admite limpieza segura para que el resultado
+    /// sea revisable.
     fn unsupported_browser_cleanup_reason(
         browser: BrowserType,
         data_type: BrowserDataType,
@@ -198,6 +210,8 @@ impl Scanner {
         }
     }
 
+    /// Recorre las rutas de las reglas de aplicaciones habilitadas para reunir sus candidatos
+    /// de limpieza.
     pub fn scan_app_rules(&self, rules: &[AppRule]) -> ScanResult {
         let results: Vec<ScanResult> = rules
             .par_iter()
@@ -232,9 +246,8 @@ impl Scanner {
         result
     }
 
-    /// Build and dependency folders of projects under `search_roots` that
-    /// nobody has changed for `min_age_days`. Projects a running program is
-    /// working in are left alone.
+    /// Busca artefactos de proyectos sin cambios durante el plazo indicado y excluye los que
+    /// utiliza algún proceso.
     pub fn scan_inactive_projects(
         &self,
         search_roots: &[PathBuf],
@@ -262,9 +275,8 @@ impl Scanner {
         result
     }
 
-    /// Size whole folders and single files picked outside the rules
-    /// (project build folders, games, models). Folders are removed with
-    /// their contents.
+    /// Mide archivos y carpetas elegidos fuera de las reglas; registra las carpetas completas
+    /// como unidades de limpieza.
     pub fn scan_paths(&self, paths: &[PathBuf]) -> ScanResult {
         let mut result = ScanResult::new();
         for path in paths {
@@ -291,6 +303,8 @@ impl Scanner {
         result
     }
 
+    /// Aplica las reglas personalizadas y sus filtros para reunir los objetivos definidos por
+    /// el usuario.
     pub fn scan_custom_rules(&self, rules: &[CustomRule]) -> ScanResult {
         let results: Vec<ScanResult> = rules
             .par_iter()
@@ -345,13 +359,8 @@ impl Scanner {
         result
     }
 
-    /// Scan a rule that searches `root` for subdirectories whose path
-    /// matches the pattern `name` (a single folder name such as `"target"`
-    /// or a relative path such as `"target/debug"`) and treats every match
-    /// as a cleanup target. With
-    /// `DeletionMode::FilesAndDirectories` each matched folder itself is
-    /// deleted (contents first); with `FilesOnly` only the files inside
-    /// matches are removed and the folder structure is kept.
+    /// Busca carpetas por nombre o ruta relativa y aplica el modo de borrado; puede conservar
+    /// la estructura o incluir las carpetas completas.
     fn scan_subfolder_search(
         &self,
         root: &Path,
@@ -405,6 +414,8 @@ impl Scanner {
         result
     }
 
+    /// Analiza una carpeta coincidente y registra su contenido según el modo de eliminación
+    /// configurado.
     fn scan_subfolder_match(
         &self,
         match_path: &Path,
@@ -461,11 +472,8 @@ impl Scanner {
         match_result
     }
 
-    /// Parse a subfolder search pattern such as `"target"` or
-    /// `"target/debug"` into normalized path segments. Segments are
-    /// trimmed and empty ones (from stray slashes or whitespace) are
-    /// dropped. Returns `None` for patterns without a usable segment or
-    /// that try to traverse (`.` or `..`).
+    /// Normaliza los segmentos del patrón, descarta los vacíos y rechaza puntos o ascensos para
+    /// impedir recorridos fuera de la raíz.
     pub fn parse_subfolder_pattern(pattern: &str) -> Option<Vec<String>> {
         let segments: Vec<String> = pattern
             .split('/')
@@ -485,21 +493,15 @@ impl Scanner {
         Some(segments)
     }
 
-    /// Find directories whose path below `root` ends with the given
-    /// pattern, e.g. pattern `"target/debug"` matches
-    /// `root/project-a/target/debug`. The root itself is never considered
-    /// a match. Directory symlinks are neither followed nor matched, so
-    /// the search cannot escape the tree. Once a directory matches, its
-    /// subtree is not descended into again: an outer match already covers
-    /// any same-named folders inside it.
+    /// Busca carpetas cuyo sufijo coincida con el patrón; excluye la raíz, los enlaces y los
+    /// descendientes de una coincidencia ya cubierta.
     #[cfg(test)]
     pub fn find_matching_subdirectories(&self, root: &Path, pattern: &str) -> Vec<PathBuf> {
         self.find_matching_subdirectories_filtered(root, pattern, false)
     }
 
-    /// Like [`Self::find_matching_subdirectories`], but with `cargo_only`
-    /// a match counts only when it is a Cargo build folder (see
-    /// [`Self::is_cargo_build_match`]).
+    /// Busca coincidencias y, si se solicita, exige la marca de compilación de Cargo para
+    /// evitar carpetas homónimas ajenas al proyecto.
     pub fn find_matching_subdirectories_filtered(
         &self,
         root: &Path,
@@ -512,17 +514,15 @@ impl Scanner {
         self.find_subdirectories_with_segments(root, &segments, cargo_only)
     }
 
-    /// True when a folder matched by a pattern of `segment_count` segments
-    /// is inside a Cargo build folder: the folder where the pattern starts
-    /// (`target` for both "target" and "target/debug") must hold the
-    /// `CACHEDIR.TAG` file Cargo creates. A same-named folder holding
-    /// screenshots, logs or sources has no such tag and is not matched.
+    /// Exige un archivo regular CACHEDIR.TAG en la raíz del patrón para reconocer artefactos
+    /// Cargo sin confiar en etiquetas enlazadas.
     pub fn is_cargo_build_match(path: &Path, segment_count: usize) -> bool {
         let Some(pattern_start) = path.ancestors().nth(segment_count.saturating_sub(1)) else {
             return false;
         };
         let tag = pattern_start.join("CACHEDIR.TAG");
-        // A symlinked tag could point anywhere; only trust a regular file.
+        // Una etiqueta enlazada simbólicamente podría apuntar a cualquier parte; solo se
+        // confía en un archivo regular.
         let is_regular_file = std::fs::symlink_metadata(&tag)
             .map(|m| m.file_type().is_file())
             .unwrap_or(false);
@@ -537,6 +537,8 @@ impl Scanner {
             .unwrap_or(false)
     }
 
+    /// Recorre los directorios usando el patrón normalizado para localizar coincidencias sin
+    /// duplicar subárboles cubiertos.
     fn find_subdirectories_with_segments(
         &self,
         root: &Path,
@@ -563,8 +565,8 @@ impl Scanner {
             if !Self::directory_matches_pattern(entry.path(), root, segments) {
                 continue;
             }
-            // Keep descending into a same-named folder that is not a Cargo
-            // build folder: a real one may still sit below it.
+            // Sigue descendiendo en una carpeta homónima que no es de compilación Cargo:
+            // una real puede seguir estando por debajo.
             if cargo_only && !Self::is_cargo_build_match(entry.path(), segments.len()) {
                 continue;
             }
@@ -575,6 +577,8 @@ impl Scanner {
         matches
     }
 
+    /// Compara los segmentos relativos a la raíz para decidir si un directorio satisface el
+    /// patrón.
     fn directory_matches_pattern(path: &Path, root: &Path, segments: &[String]) -> bool {
         let Ok(relative) = path.strip_prefix(root) else {
             return false;
@@ -595,6 +599,8 @@ impl Scanner {
             .all(|(component, segment)| *component == std::ffi::OsStr::new(segment.as_str()))
     }
 
+    /// Analiza las reglas del sistema aplicando sus restricciones para reunir candidatos de
+    /// limpieza.
     pub fn scan_system_rules(&self, rules: &[SystemRule]) -> ScanResult {
         let results: Vec<ScanResult> = rules
             .par_iter()
@@ -615,8 +621,8 @@ impl Scanner {
                     return result;
                 }
 
-                // Files in /tmp touched within the last day are likely still
-                // in use by a running program.
+                // Los archivos de /tmp tocados en el último día probablemente siguen
+                // en uso por algún programa en ejecución.
                 let min_age_days = u32::from(rule.rule_type == SystemRuleType::TmpDirectory);
                 for path in rule.effective_paths() {
                     if self.is_cancelled() {
@@ -637,9 +643,8 @@ impl Scanner {
         result
     }
 
-    /// Scan user-owned application logs without touching `/var/log` or the
-    /// active system journal. Only conventional `.log` and rotated
-    /// `.log.*` files older than the configured retention period qualify.
+    /// Busca registros de aplicaciones del usuario suficientemente antiguos sin incluir el
+    /// diario activo ni los archivos de /var/log.
     pub fn scan_application_logs(&self) -> ScanResult {
         let mut roots = Vec::new();
         if let Some(state) = dirs::state_dir() {
@@ -651,6 +656,8 @@ impl Scanner {
         self.scan_application_log_paths(&roots, self.log_retention_days)
     }
 
+    /// Filtra las rutas de registros por nombre y retención para seleccionar únicamente
+    /// archivos de registro antiguos.
     fn scan_application_log_paths(&self, roots: &[PathBuf], retention_days: u32) -> ScanResult {
         let mut result = ScanResult::new();
         let Some(cutoff) = std::time::SystemTime::now().checked_sub(
@@ -735,11 +742,14 @@ impl Scanner {
         result
     }
 
-    /// Built-in cache folders: their subfolders may go as whole units.
+    /// Analiza una carpeta de caché incorporada y permite agrupar subcarpetas completas como
+    /// unidades de limpieza.
     pub fn scan_directory(&self, path: &Path, include_dirs: bool) -> ScanResult {
         self.scan_tree(path, include_dirs, None, 0, true).0
     }
 
+    /// Resuelve el patrón de un navegador para analizar los archivos y directorios que
+    /// corresponden a su regla.
     fn scan_browser_pattern(&self, pattern: &Path, recurse_dirs: bool) -> ScanResult {
         let pattern_str = pattern.to_string_lossy().to_string();
 
@@ -773,6 +783,8 @@ impl Scanner {
         result
     }
 
+    /// Analiza un objetivo del navegador aplicando las restricciones necesarias para proteger
+    /// datos ajenos a la limpieza.
     fn scan_browser_target(&self, path: &Path, recurse_dirs: bool) -> ScanResult {
         let mut result = ScanResult::new();
 
@@ -826,11 +838,8 @@ impl Scanner {
         result
     }
 
-    /// Browser extensions keep their own data (settings, password vaults,
-    /// crypto wallets) beside website storage: Firefox under
-    /// `storage/default/moz-extension+++<uuid>`, Chromium browsers under
-    /// `IndexedDB/chrome-extension_<id>_0.indexeddb.*`. Website data cleanup
-    /// must never reach into it.
+    /// Reconoce el almacenamiento de extensiones de Firefox y Chromium para proteger sus
+    /// preferencias, contraseñas y otros datos privados.
     fn is_extension_storage(path: &Path) -> bool {
         path.components().any(|component| {
             let name = component.as_os_str().to_string_lossy();
@@ -838,6 +847,8 @@ impl Scanner {
         })
     }
 
+    /// Retira del resultado los datos de extensiones para que la limpieza de sitios web no los
+    /// alcance.
     fn without_extension_storage(scanned: ScanResult) -> ScanResult {
         let ScanResult {
             files,
@@ -868,6 +879,8 @@ impl Scanner {
         kept
     }
 
+    /// Aplica filtros y opciones explícitas al análisis de una carpeta para reutilizar el
+    /// recorrido seguro.
     pub fn scan_directory_with_options(
         &self,
         path: &Path,
@@ -879,11 +892,8 @@ impl Scanner {
             .0
     }
 
-    /// Walk `path` and collect what the rule takes. With `whole_children`
-    /// and no filter, each direct subfolder taken completely is listed in
-    /// `whole_dirs`, so the cleaner can remove it as one unit instead of
-    /// file by file. The second value is true when nothing under `path`
-    /// was left out.
+    /// Recorre la raíz y reúne los objetivos auditados; solo marca una subcarpeta como completa
+    /// si no excluyó contenido y devuelve si cubrió todo el árbol.
     fn scan_tree(
         &self,
         path: &Path,
@@ -894,7 +904,7 @@ impl Scanner {
     ) -> (ScanResult, bool) {
         let mut result = ScanResult::new();
         let unfiltered = file_pattern.is_none() && min_age_days == 0;
-        // Paths left out of the result: a folder holding one is not whole.
+        // Rutas dejadas fuera del resultado: una carpeta que contenga alguna no está completa.
         let mut kept: Vec<PathBuf> = Vec::new();
         let mut children: Vec<PathBuf> = Vec::new();
 
@@ -918,9 +928,9 @@ impl Scanner {
             None
         };
 
-        // Below a root that is its own canonical path, entries are audited
-        // from the metadata the walk already has. Folders on another device
-        // keep the full audit for everything under them.
+        // Por debajo de una raíz que es su propia ruta canónica, las entradas se auditan
+        // con los metadatos que el recorrido ya tiene. Las carpetas en otro dispositivo
+        // conservan la auditoría completa para todo lo que haya bajo ellas.
         let root_dev = (audit.canonical_path == path)
             .then(|| std::fs::symlink_metadata(path).ok().map(|m| m.dev()))
             .flatten();
@@ -932,7 +942,7 @@ impl Scanner {
             let entry = match entry {
                 Ok(entry) => entry,
                 Err(error) => {
-                    // An unreadable folder: whatever it holds was not seen.
+                    // Una carpeta ilegible: lo que contenga no llegó a verse.
                     kept.push(error.path().unwrap_or(path).to_path_buf());
                     continue;
                 }
@@ -944,14 +954,14 @@ impl Scanner {
 
             let entry_path = entry.path();
 
-            // The root folder itself is never a target, but a root that is a
-            // single file (such as ~/.xsession-errors) is.
+            // La carpeta raíz nunca es un objetivo, pero una raíz que es un
+            // único archivo (como ~/.xsession-errors) sí lo es.
             if entry_path == path && entry.file_type().is_dir() {
                 continue;
             }
 
-            // Sockets, FIFOs and device nodes hold no disk space, and removing
-            // them breaks the programs using them (tmux, ssh-agent, ...).
+            // Los sockets, FIFO y nodos de dispositivo no ocupan espacio en disco, y
+            // eliminarlos rompe los programas que los usan (tmux, ssh-agent, ...).
             let file_type = entry.file_type();
             if !(file_type.is_file() || file_type.is_dir() || file_type.is_symlink()) {
                 kept.push(entry_path.to_path_buf());
@@ -1044,6 +1054,7 @@ impl Scanner {
         (result, complete)
     }
 
+    /// Expande un patrón glob para analizar todos los objetivos coincidentes.
     fn scan_glob_pattern(&self, pattern: &Path) -> ScanResult {
         let mut result = ScanResult::new();
 
@@ -1079,6 +1090,8 @@ impl Scanner {
         result
     }
 
+    /// Analiza una coincidencia glob según su tipo para admitir tanto archivos como
+    /// directorios.
     fn scan_glob_match(&self, path: &Path) -> ScanResult {
         let mut result = ScanResult::new();
 
@@ -1128,6 +1141,7 @@ impl Scanner {
         result
     }
 
+    /// Compara un nombre con el patrón admitido para decidir si debe incluirse en la regla.
     fn matches_pattern(name: &str, pattern: &str) -> bool {
         if let Some(middle) = pattern
             .strip_prefix('*')
@@ -1145,6 +1159,8 @@ impl Scanner {
 }
 
 impl Default for Scanner {
+    /// Construye los valores iniciales de este tipo para disponer de una configuración de
+    /// referencia en el análisis de candidatos.
     fn default() -> Self {
         Self::new()
     }
@@ -1158,10 +1174,12 @@ mod tests {
     use std::time::{Duration, SystemTime};
     use tempfile::TempDir;
 
+    /// Verifica que el análisis de Chrome incluye solo los tipos de datos seleccionados.
     #[test]
     fn browser_scan_only_targets_selected_chrome_data_files() {
-        // Yandex shares Chrome's profile layout and is unlikely to be running
-        // on the test machine; a running browser is skipped entirely.
+        // Yandex comparte la distribución de perfil de Chrome y es improbable que esté
+        // en ejecución en la máquina de pruebas; un navegador en ejecución se omite por
+        // completo.
         let dir = TempDir::new().unwrap();
         let profile = dir.path().join("Default");
         fs::create_dir_all(profile.join("Cache/Cache_Data")).unwrap();
@@ -1230,6 +1248,7 @@ mod tests {
         assert!(!dir_paths.contains(&profile));
     }
 
+    /// Verifica que el análisis admite almacenamiento de sitios e informes de fallos.
     #[test]
     fn browser_scan_supports_website_storage_and_crash_reports() {
         let dir = TempDir::new().unwrap();
@@ -1265,6 +1284,7 @@ mod tests {
         assert!(!file_paths.contains(&profile.join("Bookmarks")));
     }
 
+    /// Verifica que limpiar almacenamiento de sitios conserva los datos de extensiones.
     #[test]
     fn website_storage_scan_keeps_extension_data() {
         let dir = TempDir::new().unwrap();
@@ -1291,6 +1311,7 @@ mod tests {
         assert_eq!(result.total_size, 4);
     }
 
+    /// Verifica que se reconoce el almacenamiento de extensiones de Firefox.
     #[test]
     fn firefox_extension_storage_is_recognised() {
         let profile = Path::new("/home/u/.mozilla/firefox/abc.default/storage/default");
@@ -1302,6 +1323,7 @@ mod tests {
         ));
     }
 
+    /// Verifica que las reglas glob de aplicaciones pueden seleccionar archivos individuales.
     #[test]
     fn app_glob_rules_can_target_files() {
         let dir = TempDir::new().unwrap();
@@ -1335,6 +1357,7 @@ mod tests {
         assert!(!file_paths.contains(&state_dir.join("root.txt")));
     }
 
+    /// Verifica que buscar subcarpetas encuentra sus objetivos e incluye su contenido.
     #[test]
     fn subfolder_search_finds_targets_and_covers_their_contents() {
         let dir = TempDir::new().unwrap();
@@ -1377,6 +1400,7 @@ mod tests {
         assert!(!file_paths.contains(&projects.join("docs/readme.md")));
     }
 
+    /// Verifica que el modo de solo archivos no propone eliminar directorios.
     #[test]
     fn subfolder_search_files_only_mode_never_lists_directories() {
         let dir = TempDir::new().unwrap();
@@ -1397,6 +1421,7 @@ mod tests {
         assert!(result.directories.is_empty());
     }
 
+    /// Verifica que se informa de las búsquedas sin coincidencias.
     #[test]
     fn subfolder_search_reports_when_nothing_matches() {
         let dir = TempDir::new().unwrap();
@@ -1417,6 +1442,7 @@ mod tests {
             && path.ends_with("Developer")));
     }
 
+    /// Verifica que la búsqueda admite patrones de varios segmentos como target/debug.
     #[test]
     fn subfolder_search_supports_nested_patterns_like_target_debug() {
         let dir = TempDir::new().unwrap();
@@ -1466,6 +1492,7 @@ mod tests {
         assert!(!file_paths.contains(&bare_debug.join("keep.txt")));
     }
 
+    /// Verifica que los patrones de subcarpetas no admiten ascensos de directorio.
     #[test]
     fn subfolder_search_rejects_traversal_patterns() {
         let dir = TempDir::new().unwrap();
@@ -1487,6 +1514,7 @@ mod tests {
             .any(|error| error.contains("Invalid subfolder search pattern")));
     }
 
+    /// Verifica que la búsqueda evita coincidencias anidadas redundantes y omite enlaces.
     #[test]
     fn find_matching_subdirectories_prunes_nesting_and_ignores_symlinks() {
         let dir = TempDir::new().unwrap();
@@ -1511,7 +1539,8 @@ mod tests {
         assert!(!matches.iter().any(|path| path.starts_with(&inner)));
         assert!(!matches.contains(&root.join("three/target")));
 
-        // Nested relative-path patterns only match full suffix chains.
+        // Los patrones de rutas relativas anidadas solo coinciden con cadenas completas de
+        // sufijos.
         let chain = root.join("four/build/target");
         let chain_debug = chain.join("debug");
         fs::create_dir_all(&chain_debug).unwrap();
@@ -1525,11 +1554,12 @@ mod tests {
             vec![chain_debug]
         );
 
-        // Invalid patterns never match anything.
+        // Los patrones inválidos nunca coinciden con nada.
         assert!(scanner.find_matching_subdirectories(&root, "..").is_empty());
         assert!(scanner.find_matching_subdirectories(&root, "  ").is_empty());
     }
 
+    /// Verifica que el filtro Cargo descarta carpetas target sin su etiqueta de compilación.
     #[test]
     fn cargo_only_search_skips_target_folders_without_the_cargo_tag() {
         const CARGO_TAG: &str = "Signature: 8a477f597d28d172789f06886806bc55\n# This file is a cache directory tag created by cargo.\n";
@@ -1540,8 +1570,8 @@ mod tests {
         fs::create_dir_all(rust.join("debug")).unwrap();
         fs::write(rust.join("CACHEDIR.TAG"), CARGO_TAG).unwrap();
 
-        // A hand-made "target" with screenshots and no tag stays untouched,
-        // but a real Cargo folder nested below it is still found.
+        // Un «target» hecho a mano con capturas y sin etiqueta queda intacto,
+        // pero una carpeta Cargo real anidada bajo él sí se encuentra.
         let handmade = root.join("notes/target");
         fs::create_dir_all(&handmade).unwrap();
         fs::write(handmade.join("shot.png"), b"png").unwrap();
@@ -1549,7 +1579,7 @@ mod tests {
         fs::create_dir_all(&nested).unwrap();
         fs::write(nested.join("CACHEDIR.TAG"), CARGO_TAG).unwrap();
 
-        // Another tool's cache tag is not Cargo's.
+        // La etiqueta de caché de otra herramienta no es la de Cargo.
         let other = root.join("other/target");
         fs::create_dir_all(&other).unwrap();
         fs::write(
@@ -1558,7 +1588,7 @@ mod tests {
         )
         .unwrap();
 
-        // A symlinked tag is not trusted.
+        // No se confía en una etiqueta enlazada simbólicamente.
         let linked = root.join("linked/target");
         fs::create_dir_all(&linked).unwrap();
         std::os::unix::fs::symlink(rust.join("CACHEDIR.TAG"), linked.join("CACHEDIR.TAG")).unwrap();
@@ -1568,13 +1598,13 @@ mod tests {
         matches.sort();
         assert_eq!(matches, vec![nested.clone(), rust.clone()]);
 
-        // "target/debug" checks the tag on its "target" parent.
+        // «target/debug» comprueba la etiqueta en su padre «target».
         assert_eq!(
             scanner.find_matching_subdirectories_filtered(&root, "target/debug", true),
             vec![rust.join("debug")]
         );
 
-        // Without the filter every same-named folder still matches.
+        // Sin el filtro, toda carpeta homónima sigue coincidiendo.
         assert_eq!(
             scanner
                 .find_matching_subdirectories_filtered(&root, "target", false)
@@ -1583,6 +1613,7 @@ mod tests {
         );
     }
 
+    /// Verifica que el análisis cubre todas las raíces existentes de instalación del navegador.
     #[test]
     fn browser_scan_covers_every_existing_install_root() {
         let dir = TempDir::new().unwrap();
@@ -1596,6 +1627,8 @@ mod tests {
         assert_eq!(roots, vec![native, flatpak]);
     }
 
+    /// Verifica que se conserva una raíz explicativa cuando ninguna ubicación del navegador
+    /// existe.
     #[test]
     fn browser_scan_keeps_the_first_root_when_none_exist() {
         let dir = TempDir::new().unwrap();
@@ -1604,6 +1637,7 @@ mod tests {
         assert_eq!(roots, vec![native]);
     }
 
+    /// Verifica que se omite el historial de Firefox cuando no admite una limpieza segura.
     #[test]
     fn firefox_history_is_skipped_as_unsafe() {
         let dir = TempDir::new().unwrap();
@@ -1623,6 +1657,7 @@ mod tests {
         assert_eq!(result.skipped.len(), 1);
     }
 
+    /// Verifica que el análisis de limpieza nunca sigue enlaces simbólicos de directorios.
     #[test]
     fn cleanup_scan_never_follows_directory_symlinks() {
         let dir = TempDir::new().unwrap();
@@ -1659,6 +1694,7 @@ mod tests {
         assert!(target.join("keep.log").exists());
     }
 
+    /// Verifica que el resultado registra la cancelación solicitada desde fuera del analizador.
     #[test]
     fn external_cancellation_marks_scan_result() {
         let dir = TempDir::new().unwrap();
@@ -1670,6 +1706,7 @@ mod tests {
         assert!(result.cancelled);
     }
 
+    /// Verifica que solo se incluyen registros de aplicaciones suficientemente antiguos.
     #[test]
     fn application_log_scan_only_includes_old_log_files() {
         let dir = TempDir::new().unwrap();
@@ -1709,6 +1746,7 @@ mod tests {
         assert!(!paths.contains(&unrelated_file));
     }
 
+    /// Verifica que el análisis de registros no sigue enlaces simbólicos.
     #[test]
     fn application_log_scan_never_follows_symlinks() {
         let dir = TempDir::new().unwrap();
@@ -1735,6 +1773,7 @@ mod tests {
         assert!(result.files.is_empty());
     }
 
+    /// Verifica que una raíz que es un archivo se incluye como objetivo de análisis.
     #[test]
     fn single_file_root_is_a_target() {
         let dir = TempDir::new().unwrap();
@@ -1746,20 +1785,22 @@ mod tests {
         assert_eq!(result.files[0].path, file);
     }
 
+    /// Verifica que sockets y tuberías no se proponen como objetivos de limpieza.
     #[test]
     fn sockets_and_fifos_are_never_targets() {
         let dir = TempDir::new().unwrap();
         let _socket = match std::os::unix::net::UnixListener::bind(dir.path().join("agent.sock")) {
             Ok(socket) => Some(socket),
-            // Restricted build environments can prohibit socket creation. The
-            // FIFO below still exercises exclusion of special files there.
+            // Los entornos de compilación restringidos pueden prohibir la creación de
+            // sockets. El FIFO de abajo igualmente ejerce allí la exclusión de archivos
+            // especiales.
             Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied => None,
             Err(error) => panic!("Could not create test socket: {error}"),
         };
         use std::os::unix::ffi::OsStrExt;
         let fifo_path =
             std::ffi::CString::new(dir.path().join("pipe").as_os_str().as_bytes()).unwrap();
-        // SAFETY: the path is a valid NUL-terminated string.
+        // SAFETY: la ruta es una cadena válida terminada en NUL.
         assert_eq!(unsafe { libc::mkfifo(fifo_path.as_ptr(), 0o600) }, 0);
         fs::write(dir.path().join("old.tmp"), b"x").unwrap();
 
@@ -1772,6 +1813,7 @@ mod tests {
         assert_eq!(names, vec![std::ffi::OsString::from("old.tmp")]);
     }
 
+    /// Verifica que las reglas del sistema solapadas no duplican archivos.
     #[test]
     fn overlapping_system_rules_list_each_file_once() {
         let dir = TempDir::new().unwrap();

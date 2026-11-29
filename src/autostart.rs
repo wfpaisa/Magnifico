@@ -4,14 +4,20 @@ use std::path::{Path, PathBuf};
 
 const AUTOSTART_FILE: &str = "io.github.wfpaisa.Magnifico.desktop";
 
+/// Comprueba si existe la entrada de inicio de sesión para informar de la preferencia de
+/// arranque automático.
 pub fn is_enabled() -> bool {
     dirs::home_dir().is_some_and(|home| is_enabled_in_home(&home))
 }
 
+/// Busca la entrada de autoinicio en el directorio indicado para permitir consultas aisladas
+/// del entorno real.
 fn is_enabled_in_home(home: &Path) -> bool {
     autostart_path_in_home(home).is_file()
 }
 
+/// Activa o desactiva el arranque automático en la carpeta del usuario y propaga los errores de
+/// escritura.
 pub fn set_enabled(enabled: bool) -> io::Result<()> {
     let home = dirs::home_dir().ok_or_else(|| {
         io::Error::new(
@@ -22,10 +28,13 @@ pub fn set_enabled(enabled: bool) -> io::Result<()> {
     set_enabled_in_home(&home, enabled)
 }
 
+/// Construye la ruta XDG de la entrada de autoinicio para centralizar su ubicación.
 fn autostart_path_in_home(home: &Path) -> PathBuf {
     home.join(".config").join("autostart").join(AUTOSTART_FILE)
 }
 
+/// Crea o elimina la entrada de autoinicio; escribe mediante un archivo temporal para evitar
+/// entradas incompletas.
 fn set_enabled_in_home(home: &Path, enabled: bool) -> io::Result<()> {
     let path = autostart_path_in_home(home);
     if !enabled {
@@ -59,6 +68,7 @@ fn set_enabled_in_home(home: &Path, enabled: bool) -> io::Result<()> {
 mod tests {
     use super::*;
 
+    /// Verifica que habilitar el autoinicio crea y actualiza la entrada del escritorio.
     #[test]
     fn enable_creates_and_refreshes_native_entry() {
         let home = tempfile::tempdir().unwrap();
@@ -72,6 +82,8 @@ mod tests {
         assert!(is_enabled_in_home(home.path()));
     }
 
+    /// Verifica que deshabilitar el autoinicio elimina la entrada y admite repetir la
+    /// operación.
     #[test]
     fn disable_removes_the_entry_and_is_idempotent() {
         let home = tempfile::tempdir().unwrap();

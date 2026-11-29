@@ -25,6 +25,8 @@ struct QuickLocation {
     path: PathBuf,
 }
 
+/// Reúne accesos a carpetas existentes y elimina rutas reales repetidas para ofrecer
+/// ubicaciones útiles de análisis.
 fn quick_locations(
     home: &Path,
     downloads: Option<PathBuf>,
@@ -139,6 +141,8 @@ glib::wrapper! {
 }
 
 impl StorageAnalyzerPage {
+    /// Inicializa el estado y las dependencias de este componente para gestionar la exploración
+    /// del almacenamiento.
     pub fn new() -> Self {
         let page: Self = glib::Object::builder()
             .property("orientation", gtk4::Orientation::Vertical)
@@ -148,6 +152,7 @@ impl StorageAnalyzerPage {
         page
     }
 
+    /// Construye los controles y conecta sus acciones para que la página pueda usarse.
     fn setup_ui(&self) {
         let content = gtk4::Box::builder()
             .orientation(gtk4::Orientation::Vertical)
@@ -188,6 +193,8 @@ impl StorageAnalyzerPage {
         self.imp().status_page.replace(Some(status_page));
     }
 
+    /// Construye los controles de ubicación y análisis para dirigir la exploración del
+    /// almacenamiento.
     fn create_toolbar(&self) -> gtk4::Widget {
         let toolbar = gtk4::Box::new(gtk4::Orientation::Horizontal, 8);
         toolbar.add_css_class("storage-analyzer-toolbar");
@@ -256,6 +263,8 @@ impl StorageAnalyzerPage {
         toolbar.upcast()
     }
 
+    /// Construye accesos rápidos a carpetas habituales para iniciar el análisis con menos
+    /// pasos.
     fn create_location_chips(&self) -> gtk4::FlowBox {
         let chips = gtk4::FlowBox::builder()
             .selection_mode(gtk4::SelectionMode::None)
@@ -302,6 +311,8 @@ impl StorageAnalyzerPage {
         chips
     }
 
+    /// Marca la ubicación elegida para mantener los accesos rápidos sincronizados con la ruta
+    /// actual.
     fn update_active_location(&self, root: Option<&Path>) {
         for (path, button) in self.imp().location_chips.borrow().iter() {
             if Some(path.as_path()) == root {
@@ -314,6 +325,8 @@ impl StorageAnalyzerPage {
         }
     }
 
+    /// Construye la presentación de resultados para combinar el mapa de espacio y la lista de
+    /// archivos.
     fn create_results_view(&self) -> gtk4::Widget {
         let results = gtk4::Box::new(gtk4::Orientation::Vertical, 0);
         results.set_vexpand(true);
@@ -441,6 +454,7 @@ impl StorageAnalyzerPage {
         results.upcast()
     }
 
+    /// Construye la cabecera de la lista para identificar sus columnas y opciones de selección.
     fn create_list_header() -> gtk4::Widget {
         let header = gtk4::Box::new(gtk4::Orientation::Horizontal, 10);
         header.add_css_class("storage-results-header");
@@ -470,6 +484,8 @@ impl StorageAnalyzerPage {
         header.upcast()
     }
 
+    /// Abre el selector de carpetas para permitir analizar una ubicación elegida por el
+    /// usuario.
     fn choose_folder(&self) {
         if self.operation_is_running() {
             return;
@@ -508,6 +524,7 @@ impl StorageAnalyzerPage {
         });
     }
 
+    /// Obtiene el umbral configurado para ocultar archivos menores en el análisis.
     fn minimum_size(&self) -> u64 {
         self.imp()
             .threshold_combo
@@ -518,6 +535,8 @@ impl StorageAnalyzerPage {
             .unwrap_or(DEFAULT_MINIMUM_SIZE)
     }
 
+    /// Inicia el análisis de la ruta elegida fuera del hilo de interfaz y bloquea las acciones
+    /// incompatibles.
     fn start_scan(&self, path: PathBuf) {
         if self.operation_is_running() {
             return;
@@ -558,6 +577,7 @@ impl StorageAnalyzerPage {
         });
     }
 
+    /// Activa la cancelación del recorrido para detener el análisis solicitado.
     fn cancel_scan(&self, button: &gtk4::Button) {
         if let Some(flag) = self.imp().cancel_flag.borrow().as_ref() {
             flag.store(true, Ordering::Relaxed);
@@ -566,6 +586,8 @@ impl StorageAnalyzerPage {
         }
     }
 
+    /// Aplica el resultado del análisis y restaura los controles para permitir revisar sus
+    /// datos.
     fn finish_scan(&self, result: Result<StorageAnalysis, StorageAnalysisError>) {
         self.set_operation_running(false);
         self.imp().cancel_flag.replace(None);
@@ -605,6 +627,8 @@ impl StorageAnalyzerPage {
         self.set_controls_for_operation(false, "Scan Again");
     }
 
+    /// Ajusta la disponibilidad de los controles para impedir cambios incompatibles con la
+    /// operación activa.
     fn set_controls_for_operation(&self, running: bool, scan_label: &str) {
         for (_, button) in self.imp().location_chips.borrow().iter() {
             button.set_sensitive(!running);
@@ -629,6 +653,7 @@ impl StorageAnalyzerPage {
         }
     }
 
+    /// Presenta el estado de análisis para indicar que las mediciones todavía están en curso.
     fn show_scanning_status(&self, path: &Path) {
         let spinner = super::cleanup_fx::Spinner::spinning_widget(32);
         if let Some(status) = self.imp().status_page.borrow().as_ref() {
@@ -646,6 +671,7 @@ impl StorageAnalyzerPage {
         }
     }
 
+    /// Actualiza el mensaje de estado para comunicar la situación actual de la página.
     fn show_status(&self, icon: &str, title: &str, description: &str) {
         if let Some(status) = self.imp().status_page.borrow().as_ref() {
             status.set_child(Option::<&gtk4::Widget>::None);
@@ -658,6 +684,7 @@ impl StorageAnalyzerPage {
         }
     }
 
+    /// Localiza el nodo de la ruta navegada para mostrar sus hijos y su resumen.
     fn current_node(&self) -> Option<StorageNode> {
         let current = self.imp().current_path.borrow().clone()?;
         self.imp()
@@ -667,6 +694,8 @@ impl StorageAnalyzerPage {
             .and_then(|analysis| analysis.root.find(&current).cloned())
     }
 
+    /// Actualiza el mapa, las filas y los indicadores para reflejar el nodo y la selección
+    /// actuales.
     fn refresh_results(&self) {
         let Some(analysis) = self.imp().analysis.borrow().clone() else {
             return;
@@ -712,6 +741,8 @@ impl StorageAnalyzerPage {
         }
     }
 
+    /// Reconstruye las migas de navegación para permitir volver a los ancestros de la carpeta
+    /// actual.
     fn refresh_breadcrumbs(&self) {
         let Some(container) = self.imp().breadcrumb_box.borrow().as_ref().cloned() else {
             return;
@@ -753,7 +784,7 @@ impl StorageAnalyzerPage {
             button.add_css_class("storage-breadcrumb");
             let page = self.downgrade();
             button.connect_clicked(move |_| {
-                // After the click is done: navigating removes this button.
+                // Cuando termina el clic: la navegación elimina este botón.
                 let page = page.clone();
                 let path = path.clone();
                 glib::idle_add_local_once(move || {
@@ -766,6 +797,7 @@ impl StorageAnalyzerPage {
         }
     }
 
+    /// Reconstruye las filas del nodo actual para mostrar su contenido medido.
     fn refresh_result_rows(&self) {
         let Some(list) = self.imp().results_list.borrow().as_ref().cloned() else {
             return;
@@ -797,6 +829,7 @@ impl StorageAnalyzerPage {
         }
     }
 
+    /// Construye una fila con tamaño, tipo y selección para revisar un nodo del almacenamiento.
     fn create_result_row(&self, node: StorageNode, parent_size: u64) -> gtk4::ListBoxRow {
         let row = gtk4::ListBoxRow::new();
         row.set_selectable(false);
@@ -881,7 +914,7 @@ impl StorageAnalyzerPage {
             let page = self.downgrade();
             let path = node.path.clone();
             open.connect_clicked(move |_| {
-                // After the click is done: navigating removes this button.
+                // Cuando termina el clic: la navegación elimina este botón.
                 let page = page.clone();
                 let path = path.clone();
                 glib::idle_add_local_once(move || {
@@ -901,6 +934,7 @@ impl StorageAnalyzerPage {
         row
     }
 
+    /// Formatea los datos del nodo para explicar su tipo, tamaño y contenido.
     fn node_details(node: &StorageNode) -> String {
         let kind = if node.is_directory() {
             tr("Folder")
@@ -922,6 +956,7 @@ impl StorageAnalyzerPage {
         )
     }
 
+    /// Cambia la selección de un nodo para incluirlo o excluirlo de la propuesta de papelera.
     fn update_node_selection(&self, node: &StorageNode, active: bool) -> bool {
         let mut selected = self.imp().selected.borrow_mut();
         if !active {
@@ -949,6 +984,7 @@ impl StorageAnalyzerPage {
         true
     }
 
+    /// Recalcula el resumen de la selección para mostrar el alcance de la operación propuesta.
     fn refresh_selection_summary(&self) {
         let selected = self.imp().selected.borrow();
         let count = selected.len();
@@ -982,6 +1018,8 @@ impl StorageAnalyzerPage {
         }
     }
 
+    /// Cambia el nodo visible y actualiza la navegación para explorar una carpeta del
+    /// resultado.
     fn navigate_to(&self, path: &Path) {
         let exists = self
             .imp()
@@ -1001,6 +1039,7 @@ impl StorageAnalyzerPage {
         }
     }
 
+    /// Prepara los rectángulos del mapa para dibujar y localizar los nodos por su área.
     fn treemap_visuals(&self) -> Vec<TreemapVisual> {
         let Some(current) = self.current_node() else {
             return Vec::new();
@@ -1038,6 +1077,8 @@ impl StorageAnalyzerPage {
         visuals
     }
 
+    /// Dibuja el reparto proporcional de espacio para comparar visualmente los tamaños del nodo
+    /// actual.
     fn draw_treemap(
         &self,
         area: &gtk4::DrawingArea,
@@ -1115,6 +1156,7 @@ impl StorageAnalyzerPage {
         self.imp().treemap_hits.replace(hits);
     }
 
+    /// Localiza el nodo pulsado en el mapa para navegar o seleccionar su contenido.
     fn on_treemap_clicked(&self, x: f64, y: f64) {
         let path = self
             .imp()
@@ -1130,6 +1172,8 @@ impl StorageAnalyzerPage {
         }
     }
 
+    /// Presenta los objetivos elegidos y solicita confirmación antes de enviarlos a la
+    /// papelera.
     fn confirm_move_to_trash(&self) {
         if self.operation_is_running() {
             return;
@@ -1169,6 +1213,8 @@ impl StorageAnalyzerPage {
         );
     }
 
+    /// Ejecuta el traslado de los objetivos revisados y recoge el progreso para actualizar la
+    /// vista.
     fn start_trash_operation(&self, selected: Vec<StorageNode>) {
         let Some(scan_root) = self.imp().scan_root.borrow().clone() else {
             return;
@@ -1250,6 +1296,8 @@ impl StorageAnalyzerPage {
         });
     }
 
+    /// Descuenta las eliminaciones confirmadas para actualizar el estado sin repetir el
+    /// análisis.
     pub fn apply_removed(&self, update: &crate::services::removal_update::RemovalUpdate) {
         {
             let mut analysis = self.imp().analysis.borrow_mut();
@@ -1275,6 +1323,8 @@ impl StorageAnalyzerPage {
         self.refresh_results();
     }
 
+    /// Comprueba el controlador de limpieza para impedir que una operación de papelera se
+    /// solape con él.
     fn dashboard_operation_is_running(&self) -> bool {
         self.root()
             .and_then(|root| root.downcast::<gtk4::Window>().ok())
@@ -1285,6 +1335,8 @@ impl StorageAnalyzerPage {
             .unwrap_or(false)
     }
 
+    /// Registra la actividad de la página para coordinar los bloqueos con el resto de la
+    /// ventana.
     fn set_operation_running(&self, running: bool) {
         self.imp().operation_running.set(running);
         if let Some(window) = self
@@ -1297,14 +1349,18 @@ impl StorageAnalyzerPage {
         }
     }
 
+    /// Consulta si el recorrido sigue activo para distinguir el análisis del traslado a la
+    /// papelera.
     pub(crate) fn is_analyzing(&self) -> bool {
         self.operation_is_running() && self.imp().cancel_flag.borrow().is_some()
     }
 
+    /// Consulta si hay una operación activa para impedir que se solapen tareas incompatibles.
     pub fn operation_is_running(&self) -> bool {
         self.imp().operation_running.get()
     }
 
+    /// Informa de la operación en curso para explicar por qué no puede iniciarse otra.
     pub fn show_operation_running_dialog(&self) {
         self.show_info_dialog(
             &tr("Storage Operation in Progress"),
@@ -1312,6 +1368,7 @@ impl StorageAnalyzerPage {
         );
     }
 
+    /// Presenta un mensaje informativo para comunicar el resultado o la condición actual.
     fn show_info_dialog(&self, title: &str, message: &str) {
         let window = self
             .root()
@@ -1325,11 +1382,15 @@ impl StorageAnalyzerPage {
 }
 
 impl Default for StorageAnalyzerPage {
+    /// Construye los valores iniciales de este tipo para disponer de una configuración de
+    /// referencia en la exploración del almacenamiento.
     fn default() -> Self {
         Self::new()
     }
 }
 
+/// Divide el área proporcionalmente entre nodos para construir un mapa rectangular que preserve
+/// el espacio total.
 pub(super) fn layout_binary<'a>(
     items: &'a [TreemapVisual],
     x: f64,
@@ -1389,6 +1450,7 @@ pub(super) fn layout_binary<'a>(
     }
 }
 
+/// Asigna un color al nodo para distinguir sus regiones en el mapa de almacenamiento.
 pub(super) fn treemap_color(index: usize, dark: bool) -> (f64, f64, f64) {
     if index == usize::MAX {
         return if dark {
@@ -1416,6 +1478,7 @@ pub(super) fn treemap_color(index: usize, dark: bool) -> (f64, f64, f64) {
     )
 }
 
+/// Traza un rectángulo con esquinas redondeadas para dibujar los indicadores de la interfaz.
 pub(super) fn rounded_rectangle(
     cr: &gtk4::cairo::Context,
     x: f64,
@@ -1457,6 +1520,8 @@ pub(super) fn rounded_rectangle(
     cr.close_path();
 }
 
+/// Acorta una etiqueta respetando los límites de caracteres para evitar texto inválido en el
+/// mapa.
 pub(super) fn truncate_label(label: &str, width: f64) -> String {
     let maximum = ((width - 18.0) / 7.0).floor().max(3.0) as usize;
     let count = label.chars().count();
@@ -1472,6 +1537,8 @@ pub(super) fn truncate_label(label: &str, width: f64) -> String {
 mod tests {
     use super::*;
 
+    /// Verifica que los accesos rápidos conservan carpetas existentes y deduplican sus rutas
+    /// reales.
     #[test]
     fn quick_locations_keep_existing_directories_and_deduplicate_real_paths() {
         let directory = tempfile::tempdir().unwrap();
@@ -1499,6 +1566,8 @@ mod tests {
         assert_eq!(unique.len(), locations.len());
     }
 
+    /// Verifica que los accesos rápidos usan la ubicación de descargas de respaldo y omiten
+    /// carpetas ausentes.
     #[test]
     fn quick_locations_use_downloads_fallback_and_skip_missing_folders() {
         let directory = tempfile::tempdir().unwrap();
@@ -1521,6 +1590,7 @@ mod tests {
         }
     }
 
+    /// Verifica que la distribución del mapa conserva el área total.
     #[test]
     fn binary_layout_preserves_total_area() {
         let items = vec![
@@ -1552,6 +1622,7 @@ mod tests {
         assert!((area - 5000.0).abs() < 0.001);
     }
 
+    /// Verifica que acortar etiquetas no corta los bytes de un carácter.
     #[test]
     fn labels_are_truncated_on_character_boundaries() {
         assert_eq!(truncate_label("αβγδεζηθ", 40.0), "αβ…");

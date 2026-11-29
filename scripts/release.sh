@@ -5,6 +5,7 @@ set -euo pipefail
 
 cd "$(dirname "$0")/.."
 
+# Muestra las opciones de publicación para explicar cómo elegir versión, comprobar y empaquetar.
 usage() {
     cat <<'HELP'
 Usage: scripts/release.sh [options]
@@ -24,7 +25,9 @@ Version changes update Cargo.toml, Cargo.lock, PKGBUILD and AppStream metadata,
 then create a Release X.Y.Z commit. Including pending code requires confirmation.
 HELP
 }
+# Informa del error y termina el proceso para impedir que una publicación inválida continúe.
 fail() { echo "$*" >&2; exit 1; }
+# Solicita una decisión antes de continuar y respeta la aceptación automática cuando está habilitada.
 confirm() {
     local answer
     if [[ $ASSUME_YES -eq 1 ]]; then
@@ -34,7 +37,9 @@ confirm() {
     read -r -p "$1 [y/N] " answer || return 1
     [[ "$answer" =~ ^[yY]$ ]]
 }
+# Valida el formato mayor.menor.parche para impedir versiones incompatibles con los metadatos.
 valid_version() { [[ "$1" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; }
+# Destaca la etapa actual para facilitar el seguimiento de las comprobaciones y la publicación.
 step() { printf '\n\033[1m=== %s ===\033[0m\n' "$*"; }
 
 APP_ID=io.github.wfpaisa.Magnifico
@@ -80,6 +85,7 @@ if ! REMOTE_TAGS="$(git ls-remote --tags origin)"; then
     REMOTE_KNOWN=0
     [[ $DRY_RUN -eq 1 ]] || fail "Cannot inspect origin tags; release aborted"
 fi
+# Consulta la etiqueta remota para detectar publicaciones existentes sin reescribir su historial.
 remote_has_tag() {
     awk -v ref="refs/tags/$1" '$2 == ref { found=1 } END { exit !found }' <<< "$REMOTE_TAGS"
 }
@@ -199,6 +205,7 @@ echo "Magnífico ${VERSION} (${TAG})"
 step "Tools"
 command -v cargo-deb >/dev/null || cargo install --locked cargo-deb
 command -v cargo-generate-rpm >/dev/null || cargo install --locked cargo-generate-rpm
+# Busca la herramienta en PATH o en la instalación local para comprobar si está disponible.
 have_tool() { command -v "$1" >/dev/null || [[ -x "${HOME}/.local/bin/$1" ]]; }
 if ! have_tool linuxdeploy || ! have_tool appimagetool; then
     scripts/setup-appimage-tools.sh

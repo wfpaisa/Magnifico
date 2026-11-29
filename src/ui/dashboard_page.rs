@@ -38,10 +38,10 @@ mod imp {
         pub last_clean_label: RefCell<Option<gtk4::Label>>,
         pub scan_button: RefCell<Option<gtk4::Button>>,
         pub scan_result: RefCell<Option<ScanResult>>,
-        /// Storage revision the visible plan was built at.
+        /// Revisión de almacenamiento en la que se construyó el plan visible.
         pub scan_revision: Cell<u64>,
-        /// Storage revision of the last rule scan (tray/scheduled cleanups), kept
-        /// apart so it never validates an older plan.
+        /// Revisión de almacenamiento del último análisis por reglas (limpiezas de
+        /// bandeja/programadas), mantenida aparte para que nunca valide un plan anterior.
         pub rule_scan_revision: Cell<u64>,
         pub donut_area: RefCell<Option<gtk4::DrawingArea>>,
         pub reclaimable_bytes: RefCell<u64>,
@@ -54,19 +54,20 @@ mod imp {
         pub category_results: RefCell<Vec<(ScanCategory, ScanResult)>>,
         pub overview: RefCell<Option<super::ScanOverview>>,
         pub auto_scan_done: Cell<bool>,
-        /// Everything the last scan found, before the user unticked anything.
+        /// Todo lo que encontró el último análisis, antes de que el usuario desmarcara algo.
         pub found_categories: RefCell<Vec<(ScanCategory, ScanResult)>>,
-        /// Paths the user unticked in a category's details.
+        /// Rutas que el usuario desmarcó en el detalle de una categoría.
         pub excluded: RefCell<std::collections::HashSet<std::path::PathBuf>>,
         pub view_stack: RefCell<Option<gtk4::Stack>>,
-        /// The cleanup screen: disk bar, goal, mosaic and details.
+        /// La pantalla de limpieza: barra de disco, objetivo, mosaico y detalles.
         pub cleanup_view: RefCell<Option<crate::ui::CleanupView>>,
-        /// The user accepted going over a safety limit for the countdown
-        /// now running; consumed by the cleanup it starts.
+        /// El usuario aceptó superar un límite de seguridad para la cuenta
+        /// atrás en curso; lo consume la limpieza que esta inicia.
         pub limit_approved: Cell<bool>,
-        /// A plan from an interactive scan is on screen.
+        /// Hay en pantalla un plan de un análisis interactivo.
         pub has_plan: Cell<bool>,
-        /// Start the cleanup countdown once the next plan scan finishes.
+        /// Iniciar la cuenta atrás de limpieza cuando termine el siguiente
+        /// análisis del plan.
         pub countdown_after_plan: Cell<bool>,
     }
 
@@ -78,6 +79,8 @@ mod imp {
     }
 
     impl ObjectImpl for DashboardPage {
+        /// Completa la inicialización del objeto GTK y conecta su interfaz después de
+        /// construirlo.
         fn constructed(&self) {
             self.parent_constructed();
         }
@@ -93,6 +96,8 @@ glib::wrapper! {
 }
 
 impl DashboardPage {
+    /// Inicializa el estado y las dependencias de este componente para gestionar el controlador
+    /// de análisis y limpieza.
     pub fn new(storage: Arc<Storage>) -> Self {
         let page: Self = glib::Object::builder()
             .property("orientation", gtk4::Orientation::Vertical)
@@ -109,6 +114,7 @@ impl DashboardPage {
         page
     }
 
+    /// Construye los controles y conecta sus acciones para que la página pueda usarse.
     fn setup_ui(&self) {
         self.set_margin_top(0);
         self.set_margin_bottom(24);
@@ -147,9 +153,9 @@ impl DashboardPage {
         });
         self.imp().scan_button.replace(Some(scan_button));
         content.append(cleanup_view.widget());
-        // The trash button floats in the bottom-right corner over the
-        // scrolled content, so it stays in reach however far the list is
-        // scrolled.
+        // El botón de limpieza flota en la esquina inferior derecha sobre el
+        // contenido desplazable, para que siga al alcance sea cual sea el
+        // desplazamiento de la lista.
         let clean_button = cleanup_view.clean_button().clone();
         clean_button.set_halign(gtk4::Align::End);
         clean_button.set_valign(gtk4::Align::End);
@@ -157,8 +163,8 @@ impl DashboardPage {
         clean_button.set_margin_end(4);
         self.imp().cleanup_view.replace(Some(cleanup_view));
 
-        // Scan on its own the first time the dashboard is shown, so the
-        // user sees what can be freed without pressing anything.
+        // Analizar por su cuenta la primera vez que se muestra el panel, para
+        // que el usuario vea qué se puede liberar sin pulsar nada.
         self.connect_map(|page| {
             if page.imp().auto_scan_done.get() {
                 return;
@@ -199,7 +205,8 @@ impl DashboardPage {
         self.imp().view_stack.replace(Some(stack));
     }
 
-    /// True when the shown results were taken before the rules last changed.
+    /// Compara la revisión analizada con las reglas vigentes para detectar resultados que ya no
+    /// deben limpiarse.
     fn results_are_stale(&self) -> bool {
         let revision = self
             .imp()
@@ -216,6 +223,7 @@ impl DashboardPage {
         }
     }
 
+    /// Ajusta el botón de análisis al estado de la operación para mostrar la acción disponible.
     fn update_scan_button(&self) {
         let Some(button) = self.imp().scan_button.borrow().clone() else {
             return;
@@ -259,13 +267,15 @@ impl DashboardPage {
         }
     }
 
+    /// Cierra el detalle de categoría para volver a la presentación general del análisis.
     fn close_category(&self) {
         if let Some(stack) = self.imp().view_stack.borrow().as_ref() {
             stack.set_visible_child_name("home");
         }
     }
 
-    /// Rebuild what will be cleaned from the last scan minus unticked paths.
+    /// Reconstruye la selección desde el último análisis descontando las rutas desmarcadas por
+    /// el usuario.
     fn apply_exclusions(&self) {
         let excluded = self.imp().excluded.borrow().clone();
         let filtered: CategoryResults = self
@@ -286,12 +296,15 @@ impl DashboardPage {
         self.imp().category_results.replace(filtered);
     }
 
+    /// Busca el montaje más específico que contiene la carpeta personal para medir el volumen
+    /// correcto.
     fn get_home_disk_usage() -> Option<DiskUsage> {
         let disks = Disks::new_with_refreshed_list();
         let home_dir = dirs::home_dir().unwrap_or_else(|| PathBuf::from("/"));
 
-        // The longest matching mount path is the filesystem that actually owns
-        // the home directory when /home is on a separate partition.
+        // La ruta de montaje coincidente más larga es el sistema de archivos que
+        // realmente contiene el directorio personal cuando /home está en una
+        // partición aparte.
         let disk = disks
             .list()
             .iter()
@@ -307,11 +320,12 @@ impl DashboardPage {
         })
     }
 
-    /// Scan/cancel button, placed by the window in its header bar.
+    /// Expone el botón de análisis para colocarlo en la cabecera de la ventana.
     pub fn scan_button(&self) -> Option<gtk4::Button> {
         self.imp().scan_button.borrow().clone()
     }
 
+    /// Solicita una medición del disco personal para actualizar sus indicadores de ocupación.
     pub fn refresh_disk_usage(&self) {
         if let Some(donut) = self.imp().donut_area.borrow().as_ref() {
             donut.queue_draw();
@@ -335,6 +349,8 @@ impl DashboardPage {
         });
     }
 
+    /// Aplica la medición de disco a la interfaz para mostrar el espacio utilizado y
+    /// disponible.
     fn apply_disk_usage(&self, usage: Option<DiskUsage>) {
         let (total, available) = usage
             .as_ref()
@@ -414,21 +430,23 @@ impl DashboardPage {
         }
     }
 
+    /// Actualiza la vista con el estado disponible para mantener la información mostrada al
+    /// día.
     pub fn refresh(&self) {
         let storage = self.imp().storage.borrow();
         let storage = storage.as_ref().unwrap();
 
-        // Navigating only updates the figures. Results and selections stay
-        // until the user asks for another scan.
+        // Navegar solo actualiza las cifras. Los resultados y las selecciones se
+        // conservan hasta que el usuario pida otro análisis.
         self.update_scan_button();
 
-        // Update enabled targets count
+        // Actualizar el número de objetivos activados
         let enabled = storage.count_enabled_rules();
         if let Some(label) = self.imp().targets_label.borrow().as_ref() {
             label.set_text(&enabled.to_string());
         }
 
-        // Update last cleanup time
+        // Actualizar la hora de la última limpieza
         let settings = storage.get_settings();
         if let Some(label) = self.imp().last_clean_label.borrow().as_ref() {
             let text = if let Some(time) = settings.last_cleanup {
@@ -441,9 +459,10 @@ impl DashboardPage {
             label.set_text(&text);
         }
 
-        // Only reset the scan-result visuals when there is no pending scan to
-        // display. Otherwise refreshing on navigation would erase the user's
-        // last scan output even though the underlying data is still around.
+        // Restablecer los elementos visuales del análisis solo cuando no hay un
+        // análisis pendiente que mostrar. Si no, refrescar al navegar borraría la
+        // última salida del análisis del usuario aunque los datos subyacentes
+        // sigan disponibles.
         if self.imp().scan_result.borrow().is_none() && !self.imp().has_plan.get() {
             if let Some(view) = self.imp().cleanup_view.borrow().as_ref() {
                 if !view.is_scanning() {
@@ -463,10 +482,12 @@ impl DashboardPage {
         }
     }
 
+    /// Atiende el botón de análisis para iniciar o cancelar la operación correspondiente.
     fn on_scan_clicked(&self) {
         self.start_scan(false, false);
     }
 
+    /// Solicita la cancelación y ajusta el botón para reflejar que la tarea está deteniéndose.
     fn cancel_operation(&self, button: &gtk4::Button) {
         if let Some(cancel) = self.imp().operation_cancel.borrow().as_ref() {
             cancel.store(true, Ordering::Relaxed);
@@ -475,9 +496,11 @@ impl DashboardPage {
         }
     }
 
+    /// Habilita o bloquea los controles según la tarea activa para evitar acciones
+    /// incompatibles.
     fn set_operation_controls(&self, running: bool) {
         if !running {
-            // A scan that ended without results must not leave the animation on.
+            // Un análisis que terminó sin resultados no debe dejar la animación activada.
             if let Some(overview) = self.imp().overview.borrow().as_ref() {
                 if overview.is_scanning() {
                     overview.show_placeholder(&crate::i18n::tr("Scan to see what can be cleaned"));
@@ -495,6 +518,8 @@ impl DashboardPage {
         self.update_scan_button();
     }
 
+    /// Inicia un análisis si no hay otra operación y elige entre el plan interactivo y las
+    /// reglas de limpieza automática.
     fn start_scan(&self, clean_after_scan: bool, automatic: bool) -> bool {
         if self
             .imp()
@@ -526,7 +551,7 @@ impl DashboardPage {
         let storage = self.imp().storage.borrow().as_ref().unwrap().clone();
         let settings = storage.get_settings();
 
-        // Guard against concurrent operations
+        // Protegerse contra operaciones concurrentes
         let Some(running_flag) = self.imp().operation_running.borrow().as_ref().cloned() else {
             return false;
         };
@@ -543,14 +568,15 @@ impl DashboardPage {
             return false;
         }
 
-        // A scan the user started (or the first one on opening) builds the
-        // cleanup screen. Tray and scheduled cleanups keep the rule scan.
+        // Un análisis iniciado por el usuario (o el primero al abrir) construye la
+        // pantalla de limpieza. Las limpiezas de bandeja y programadas conservan el
+        // análisis por reglas.
         self.imp().auto_scan_done.set(true);
         if !clean_after_scan {
             return self.start_plan_scan(running_flag, storage);
         }
 
-        // Update UI
+        // Actualizar la interfaz
         if let Some(label) = self.imp().space_label.borrow().as_ref() {
             label.set_text(&crate::i18n::tr("Scanning..."));
         }
@@ -564,7 +590,7 @@ impl DashboardPage {
             .replace(Some(cancellation.clone()));
         self.set_operation_controls(true);
 
-        // Run scan in background
+        // Ejecutar el análisis en segundo plano
         let (sender, receiver) = async_channel::bounded::<CategoryResults>(1);
 
         let revision = storage.revision();
@@ -579,8 +605,8 @@ impl DashboardPage {
             log_retention_days: settings.log_retention_days,
         };
         let scan_application_logs = settings.application_log_cleanup_enabled;
-        // Never in a scheduled cleanup: project folders are only removed
-        // after the user has seen them.
+        // Nunca en una limpieza programada: las carpetas de proyectos solo se
+        // eliminan después de que el usuario las haya visto.
         let project_scan = (settings.inactive_projects_enabled && !automatic).then(|| {
             (
                 settings.project_folders.clone(),
@@ -591,8 +617,8 @@ impl DashboardPage {
         crate::runtime().spawn_blocking(move || {
             let _permit = crate::services::scan_jobs::acquire();
             let scanner = Scanner::with_options_and_cancellation(scan_options, cancellation);
-            // Same order as before, so a path claimed by two rules is
-            // counted in the first category only.
+            // El mismo orden que antes, para que una ruta reclamada por dos reglas
+            // se cuente solo en la primera categoría.
             let mut categories: CategoryResults = vec![
                 (
                     ScanCategory::Browsers,
@@ -627,7 +653,7 @@ impl DashboardPage {
             let _ = sender.send_blocking(dedupe_categories(categories));
         });
 
-        // Handle result
+        // Gestionar el resultado
         let page = self.clone();
         glib::spawn_future_local(async move {
             let mut continue_to_clean = false;
@@ -649,12 +675,12 @@ impl DashboardPage {
                     page.imp().reclaimable_bytes.replace(0);
                     page.imp().has_scanned.replace(false);
                 } else {
-                    // Update the label with formatted size
+                    // Actualizar la etiqueta con el tamaño formateado
                     if let Some(label) = page.imp().space_label.borrow().as_ref() {
                         label.set_text(&result.formatted_size());
                     }
 
-                    // Update donut chart
+                    // Actualizar el gráfico de dona
                     page.imp().reclaimable_bytes.replace(result.total_size);
                     page.imp().has_scanned.replace(true);
                     page.refresh_disk_usage();
@@ -684,7 +710,8 @@ impl DashboardPage {
         true
     }
 
-    /// Scan everything the cleanup screen offers, item by item.
+    /// Analiza los objetivos ofrecidos por la pantalla de limpieza para construir un plan
+    /// revisable elemento a elemento.
     fn start_plan_scan(&self, running_flag: Arc<AtomicBool>, storage: Arc<Storage>) -> bool {
         let settings = storage.get_settings();
         self.close_category();
@@ -757,15 +784,15 @@ impl DashboardPage {
         true
     }
 
-    /// Clean what the cleanup screen has ticked. Private data uses the
-    /// user's removal method; regenerable bulk is unlinked.
+    /// Ejecuta el plan seleccionado con el método del usuario para datos privados y
+    /// desvinculación directa para datos regenerables.
     fn execute_plan_clean(&self, private: ScanResult, bulk: ScanResult) {
         let approved = self.imp().limit_approved.replace(false);
         if !self.rules_unchanged() {
             return;
         }
         if !approved && self.over_safety_limit(&private).is_some() {
-            // Normally asked before the countdown; this is only a fallback.
+            // Normalmente se pide antes de la cuenta atrás; esto es solo un respaldo.
             let page = self.downgrade();
             self.confirm_plan_clean(
                 &private.clone(),
@@ -782,7 +809,8 @@ impl DashboardPage {
         self.execute_clean_parts(&private, Some(bulk), true, approved);
     }
 
-    /// Results from before a rules change are never cleaned.
+    /// Rechaza resultados anteriores a un cambio de reglas para impedir limpiar una selección
+    /// obsoleta.
     fn rules_unchanged(&self) -> bool {
         let storage = self.imp().storage.borrow().as_ref().unwrap().clone();
         if self.imp().scan_revision.get() != storage.revision() {
@@ -795,7 +823,8 @@ impl DashboardPage {
         true
     }
 
-    /// Why the selection goes over a safety limit, if it does.
+    /// Determina qué límite supera la selección para explicar por qué requiere una decisión
+    /// adicional.
     fn over_safety_limit(&self, private: &ScanResult) -> Option<String> {
         let storage = self.imp().storage.borrow().as_ref().unwrap().clone();
         let settings = storage.get_settings();
@@ -826,9 +855,8 @@ impl DashboardPage {
         }
     }
 
-    /// Run before the countdown: stale rules stop here, and going over a
-    /// safety limit asks first. Safety limits guard blind cleanups; here
-    /// the user picked every item, so they may go over it this once.
+    /// Valida reglas y límites antes de la cuenta atrás; permite autorizar una excepción para
+    /// esta limpieza revisada.
     fn confirm_plan_clean(
         &self,
         private: &ScanResult,
@@ -876,28 +904,33 @@ impl DashboardPage {
         );
     }
 
-    /// Keyboard shortcut: scan now unless a scan or cleanup is running.
+    /// Atiende la solicitud de análisis para actualizar los datos mostrados.
     pub fn request_scan(&self) {
         if !self.operation_is_running() {
             self.start_scan(false, false);
         }
     }
 
+    /// Atiende la solicitud de limpieza mediante las comprobaciones y confirmaciones del flujo.
     pub fn request_clean(&self) {
-        // Tray cleanup always starts from a fresh scan so it cannot act on a
-        // stale preview, then goes through the same countdown as the button.
+        // La limpieza desde la bandeja siempre parte de un análisis nuevo para que no
+        // actúe sobre una vista previa obsoleta, y después pasa por la misma cuenta
+        // atrás que el botón.
         self.imp().countdown_after_plan.set(true);
         if !self.start_scan(false, false) {
             self.imp().countdown_after_plan.set(false);
         }
     }
 
+    /// Intenta iniciar la limpieza programada y comunica si pudo aceptar la solicitud.
     pub fn request_scheduled_clean(&self) -> bool {
-        // Automatic cleanup is explicitly enabled in Settings, so it skips
-        // interactive dialogs while retaining all scan and safety checks.
+        // La limpieza automática está activada explícitamente en Ajustes, así que se
+        // salta los diálogos interactivos conservando todas las comprobaciones de
+        // análisis y de seguridad.
         self.start_scan(true, true)
     }
 
+    /// Consulta si hay una operación activa para impedir que se solapen tareas incompatibles.
     pub fn operation_is_running(&self) -> bool {
         self.imp()
             .operation_running
@@ -913,6 +946,7 @@ impl DashboardPage {
                 .is_some_and(|view| view.is_launching())
     }
 
+    /// Informa de la operación en curso para explicar por qué no puede iniciarse otra.
     pub fn show_operation_running_dialog(&self) {
         self.show_info_dialog(
             "Operation in Progress",
@@ -920,6 +954,8 @@ impl DashboardPage {
         );
     }
 
+    /// Comprueba los resultados y su vigencia antes de iniciar la limpieza solicitada desde el
+    /// botón.
     fn on_clean_clicked(&self) {
         if self.imp().has_plan.get() {
             if let Some(view) = self.imp().cleanup_view.borrow().as_ref() {
@@ -930,7 +966,7 @@ impl DashboardPage {
         let storage = self.imp().storage.borrow().as_ref().unwrap().clone();
         let settings = storage.get_settings();
 
-        // Check if we have scan results that still match the current rules
+        // Comprobar si hay resultados de análisis que todavía coincidan con las reglas actuales
         let scan_result = self
             .imp()
             .scan_result
@@ -959,6 +995,8 @@ impl DashboardPage {
         self.execute_clean(&scan_result, true);
     }
 
+    /// Continúa la limpieza automática tras terminar el análisis para utilizar datos recién
+    /// obtenidos.
     fn on_automatic_clean_ready(&self) {
         if self
             .imp()
@@ -985,10 +1023,14 @@ impl DashboardPage {
         self.execute_clean(&scan_result, false);
     }
 
+    /// Ejecuta la limpieza de reglas con el nivel de interacción indicado para compartir el
+    /// flujo manual y automático.
     fn execute_clean(&self, scan_result: &ScanResult, interactive: bool) {
         self.execute_clean_parts(scan_result, None, interactive, false);
     }
 
+    /// Coordina la limpieza por tipos de datos, limita la concurrencia y registra sus
+    /// resultados parciales.
     fn execute_clean_parts(
         &self,
         scan_result: &ScanResult,
@@ -1014,7 +1056,7 @@ impl DashboardPage {
             secure_browser_data: settings.secure_browser_data,
         };
 
-        // Guard against concurrent operations
+        // Protegerse contra operaciones concurrentes
         let Some(running_flag) = self.imp().operation_running.borrow().as_ref().cloned() else {
             return;
         };
@@ -1068,8 +1110,9 @@ impl DashboardPage {
         let result = scan_result.clone();
         let mut log_scan_result = scan_result.clone();
         log_scan_result.merge(bulk.clone());
-        // System-journal cleanup requires an interactive PolicyKit prompt and
-        // is therefore intentionally skipped by scheduled background runs.
+        // La limpieza del registro del sistema requiere una solicitud interactiva de
+        // PolicyKit y, por ello, las ejecuciones programadas en segundo plano la
+        // omiten deliberadamente.
         let clean_system_journal = interactive && settings.system_journal_cleanup_enabled;
         let log_retention_days = settings.log_retention_days;
 
@@ -1093,8 +1136,8 @@ impl DashboardPage {
             } else {
                 cleaner.clean(&result)
             };
-            // Builds, games and models: nothing private, and far too many
-            // files for the per-cleanup limits, which guard the rules.
+            // Builds, juegos y modelos: nada privado y muchos más archivos de los que
+            // admiten los límites por limpieza, que protegen las reglas.
             if !bulk.is_empty() && !clean_result.cancelled && clean_result.blocked_reason.is_none()
             {
                 let bulk_options = CleanOptions {
@@ -1153,7 +1196,7 @@ impl DashboardPage {
                     return;
                 }
 
-                // Update last cleanup time
+                // Actualizar la hora de la última limpieza
                 if let Err(e) = storage.update_settings(|s| {
                     s.last_cleanup = Some(chrono::Utc::now());
                 }) {
@@ -1239,8 +1282,8 @@ impl DashboardPage {
                     .chain(&result.deleted_directories)
                     .cloned()
                     .collect();
-                // A scheduled cleanup may also have removed items of the plan
-                // left open on screen.
+                // Una limpieza programada también puede haber eliminado elementos del
+                // plan dejado abierto en pantalla.
                 {
                     let mut categories = page.imp().found_categories.borrow_mut();
                     for (_, scan) in categories.iter_mut() {
@@ -1255,8 +1298,9 @@ impl DashboardPage {
                         page.imp().reclaimable_bytes.replace(remaining);
                     }
                 }
-                // Cleaning does not change the rules: keep scan_revision so real
-                // changes made during the operation still mark results stale.
+                // La limpieza no cambia las reglas: conservar scan_revision para que los
+                // cambios reales hechos durante la operación sigan marcando los resultados
+                // como obsoletos.
                 page.refresh();
             }
             page.imp().operation_cancel.replace(None);
@@ -1265,6 +1309,8 @@ impl DashboardPage {
         });
     }
 
+    /// Guarda el detalle de la operación para que el usuario pueda consultar los objetivos
+    /// procesados.
     fn store_cleanup_log(
         &self,
         clean_result: &crate::models::CleanResult,
@@ -1288,6 +1334,7 @@ impl DashboardPage {
         }
     }
 
+    /// Presenta el resultado de limpieza y su advertencia para comunicar éxitos y fallos.
     fn show_cleanup_result(&self, title: &str, message: &str, warning: bool) {
         if let Some(window) = self
             .root()
@@ -1298,6 +1345,7 @@ impl DashboardPage {
         }
     }
 
+    /// Presenta un mensaje informativo para comunicar el resultado o la condición actual.
     fn show_info_dialog(&self, title: &str, message: &str) {
         let window = self.root().and_then(|r| r.downcast::<gtk4::Window>().ok());
         let dialog = dialogs::message_dialog(
@@ -1313,8 +1361,8 @@ impl DashboardPage {
     }
 }
 
-/// Keep each path in the first category that found it, so totals per
-/// category add up to the overall total.
+/// Conserva cada ruta en la primera categoría que la encontró para que sus totales sumen el
+/// total general.
 fn dedupe_categories(categories: CategoryResults) -> CategoryResults {
     let mut seen = std::collections::HashSet::new();
     categories
@@ -1336,6 +1384,7 @@ mod tests {
     use super::*;
     use crate::models::FileEntry;
 
+    /// Verifica que una ruta repetida se contabiliza solo en la primera categoría.
     #[test]
     fn a_path_found_twice_counts_in_the_first_category_only() {
         let shared = PathBuf::from("/home/u/.cache/shared");

@@ -29,6 +29,8 @@ mod imp {
     }
 
     impl ObjectImpl for SettingsPage {
+        /// Completa la inicialización del objeto GTK y conecta su interfaz después de
+        /// construirlo.
         fn constructed(&self) {
             self.parent_constructed();
         }
@@ -44,6 +46,8 @@ glib::wrapper! {
 }
 
 impl SettingsPage {
+    /// Inicializa el estado y las dependencias de este componente para gestionar la
+    /// configuración de preferencias.
     pub fn new(storage: Arc<Storage>) -> Self {
         let page: Self = glib::Object::builder()
             .property("orientation", gtk4::Orientation::Vertical)
@@ -55,6 +59,7 @@ impl SettingsPage {
         page
     }
 
+    /// Construye los controles y conecta sus acciones para que la página pueda usarse.
     fn setup_ui(&self) {
         let scrolled = gtk4::ScrolledWindow::builder()
             .vexpand(true)
@@ -107,6 +112,8 @@ impl SettingsPage {
         crate::i18n::translate_widget_tree(self);
     }
 
+    /// Construye las preferencias generales para controlar el comportamiento habitual de la
+    /// aplicación.
     fn create_general_settings(&self) -> gtk4::Widget {
         let group = adw::PreferencesGroup::new();
         group.set_title("Startup");
@@ -175,6 +182,7 @@ impl SettingsPage {
         group.upcast()
     }
 
+    /// Construye las opciones de restos de aplicaciones para ajustar su detección y revisión.
     fn create_deleted_apps_settings(&self) -> gtk4::Widget {
         let storage = self.imp().storage.borrow().as_ref().unwrap().clone();
         let group = adw::PreferencesGroup::new();
@@ -205,6 +213,7 @@ impl SettingsPage {
         group.upcast()
     }
 
+    /// Construye el acceso al diagnóstico para revisar la integración con el entorno gráfico.
     fn create_diagnostics_settings(&self) -> gtk4::Widget {
         let group = adw::PreferencesGroup::new();
         group.set_title(&tr("Diagnostics"));
@@ -247,6 +256,7 @@ impl SettingsPage {
         group.upcast()
     }
 
+    /// Construye los controles de programación para habilitar y ajustar la limpieza automática.
     fn create_automatic_cleanup_settings(&self) -> gtk4::Widget {
         let storage = self.imp().storage.borrow().as_ref().unwrap().clone();
         let settings = storage.get_settings();
@@ -298,7 +308,7 @@ impl SettingsPage {
                     days.retain(|day| *day != selected_day);
                 }
 
-                // An enabled schedule must always have at least one day.
+                // Una programación activada siempre debe tener al menos un día.
                 if days.is_empty() {
                     drop(days);
                     switch.set_active(true);
@@ -408,16 +418,19 @@ impl SettingsPage {
         group.upcast()
     }
 
+    /// Actualiza el resumen del horario para reflejar la programación guardada.
     fn refresh_schedule_status(storage: &Storage, row: &adw::ActionRow) {
         let settings = storage.get_settings();
         row.set_subtitle(&Self::schedule_status(&settings));
     }
 
+    /// Actualiza el resumen de días activos para reflejar la selección semanal.
     fn refresh_schedule_days_status(storage: &Storage, row: &adw::ExpanderRow) {
         let settings = storage.get_settings();
         row.set_subtitle(&Self::schedule_days_status(&settings));
     }
 
+    /// Formatea los días programados para explicar cuándo puede ejecutarse la limpieza.
     fn schedule_days_status(settings: &crate::models::AppSettings) -> String {
         let days = settings.effective_scheduled_cleanup_days();
         if days.len() == ScheduleDay::weekdays().len() {
@@ -430,6 +443,7 @@ impl SettingsPage {
         }
     }
 
+    /// Construye el texto de estado del horario para resumir la programación efectiva.
     fn schedule_status(settings: &crate::models::AppSettings) -> String {
         if settings.scheduled_cleanup_enabled {
             let days = settings.effective_scheduled_cleanup_days();
@@ -455,6 +469,7 @@ impl SettingsPage {
         }
     }
 
+    /// Construye los límites y protecciones para permitir ajustar el alcance de la limpieza.
     fn create_safety_settings(&self) -> gtk4::Widget {
         let storage = self.imp().storage.borrow().as_ref().unwrap().clone();
         let settings = storage.get_settings();
@@ -500,8 +515,9 @@ impl SettingsPage {
         max_size_row.set_title("Maximum Data Per Operation");
         max_size_row.set_subtitle("Block cleanup when selected data exceeds this many GiB");
 
-        // The upper bound now matches the model's 32 TiB cap instead of the
-        // old 1 TiB spin-button range that made multi-TB disks uncleanable.
+        // El límite superior coincide ahora con el tope de 32 TiB del modelo,
+        // en lugar del antiguo rango de 1 TiB del control numérico que dejaba
+        // los discos de varios TB sin poder limpiarse.
         let max_size_spin = gtk4::SpinButton::with_range(1.0, max_size_limit_gib, 1.0);
         max_size_spin.set_digits(0);
         max_size_spin.set_value(settings.max_size_per_operation as f64 / gib);
@@ -526,6 +542,8 @@ impl SettingsPage {
         group.upcast()
     }
 
+    /// Construye las opciones del método de borrado para permitir elegir cómo retirar los
+    /// datos.
     fn create_deletion_settings(&self) -> gtk4::Widget {
         let storage = self.imp().storage.borrow().as_ref().unwrap().clone();
         let settings = storage.get_settings();
@@ -577,7 +595,7 @@ impl SettingsPage {
         browser_row.set_activatable_widget(Some(&browser_switch));
         group.add(&browser_row);
 
-        // Say plainly what an overwrite can guarantee on this disk.
+        // Decir con claridad qué puede garantizar una sobrescritura en este disco.
         let home = dirs::home_dir().unwrap_or_else(|| std::path::PathBuf::from("/"));
         let facts = crate::services::storage_facts(&home);
         let disk_row = adw::ActionRow::new();
@@ -610,6 +628,7 @@ impl SettingsPage {
         group.upcast()
     }
 
+    /// Explica el método de eliminación elegido para que el usuario conozca sus consecuencias.
     fn removal_method_subtitle(method: RemovalMethod) -> String {
         crate::i18n::tr(match method {
             RemovalMethod::Permanent => {
@@ -624,6 +643,8 @@ impl SettingsPage {
         })
     }
 
+    /// Construye las opciones de retención de registros para controlar qué antigüedad puede
+    /// limpiarse.
     fn create_log_cleanup_settings(&self) -> gtk4::Widget {
         let storage = self.imp().storage.borrow().as_ref().unwrap().clone();
         let settings = storage.get_settings();
@@ -726,6 +747,7 @@ impl SettingsPage {
         group.upcast()
     }
 
+    /// Construye las preferencias visuales para ajustar el idioma y la apariencia disponibles.
     fn create_appearance_settings(&self) -> gtk4::Widget {
         let storage = self.imp().storage.borrow().as_ref().unwrap().clone();
         let settings = storage.get_settings();
@@ -883,7 +905,7 @@ impl SettingsPage {
         theme_row.add_suffix(&choices);
         group.add(&theme_row);
 
-        // Only offered where GTK can ask the compositor for the blur.
+        // Solo se ofrece donde GTK puede pedir el desenfoque al compositor.
         if theme::blur_supported() {
             let blur_row = adw::ActionRow::new();
             blur_row.set_title("Blur Behind the Sidebar");

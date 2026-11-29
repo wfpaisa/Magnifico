@@ -1,4 +1,4 @@
-//! Shared review and execution for cached cleanup inventories.
+//! Revisión y ejecución compartidas para los inventarios de limpieza en caché.
 use super::{
     clean_progress::CleanProgressWindow, clean_scan_store::CleanScanStore, removal_dialog,
 };
@@ -25,6 +25,7 @@ const KINDS: [CleanPageKind; 3] = [
     CleanPageKind::System,
 ];
 
+/// Filtra los elementos aptos para el flujo de limpieza para no ejecutar objetivos bloqueados.
 pub fn safe_items(store: &CleanScanStore) -> Selection {
     KINDS
         .into_iter()
@@ -40,6 +41,8 @@ pub fn safe_items(store: &CleanScanStore) -> Selection {
         .collect()
 }
 
+/// Presenta los objetivos y el método de borrado para recoger la decisión del usuario antes de
+/// limpiar.
 pub fn confirm(
     window: &super::MainWindow,
     storage: Arc<Storage>,
@@ -62,8 +65,8 @@ pub fn confirm(
     let (tx, rx) = async_channel::bounded(1);
     std::thread::spawn(move || {
         let settings = storage.get_settings();
-        // Count the files exactly as the cleaner will: once, from the
-        // merged selection.
+        // Contar los archivos exactamente como lo hará el limpiador: una sola
+        // vez, a partir de la selección combinada.
         let mut merged = ScanResult::new();
         for (_, item) in &items {
             merged.merge(item.scan.clone());
@@ -117,8 +120,8 @@ pub fn confirm(
         let options = CleanOptions {
             max_files_per_operation: settings.max_files_per_operation,
             max_size_per_operation: settings.max_size_per_operation,
-            // The dialog said "permanently": keep it so even if the user
-            // unticks items until the rest would fit in the trash.
+            // El diálogo dijo «permanentemente»: mantenerlo así aunque el
+            // usuario desmarque elementos hasta que el resto quepa en la papelera.
             removal_method: if over_limit
                 && settings.removal_method == crate::models::RemovalMethod::Trash
             {
@@ -153,6 +156,8 @@ pub fn confirm(
     });
 }
 
+/// Ejecuta los objetivos confirmados y distribuye sus resultados para actualizar las vistas
+/// compartidas.
 fn execute(
     window: super::MainWindow,
     store: CleanScanStore,
@@ -163,8 +168,8 @@ fn execute(
     run(window, store, items, options, Box::new(finished));
 }
 
-/// Not generic: "Allow" runs it again, and a generic callback would make
-/// the compiler instantiate it forever.
+/// Coordina la limpieza y su reintento autorizado; utiliza un receptor concreto para evitar la
+/// instanciación recursiva ilimitada que produciría un receptor genérico.
 fn run(
     window: super::MainWindow,
     store: CleanScanStore,
@@ -185,7 +190,8 @@ fn run(
     );
     let (tx, rx) = async_channel::bounded(1);
     std::thread::spawn(move || {
-        // Merging de-duplicates every file, so it must also run off the GTK thread.
+        // La combinación elimina duplicados de cada archivo, así que también debe
+        // ejecutarse fuera del hilo de GTK.
         let mut scan = ScanResult::new();
         for (_, item) in &items {
             scan.merge(item.scan.clone());
@@ -256,8 +262,8 @@ fn run(
             if let Some(reason) = &blocked {
                 let retry_window = window.clone();
                 let retry_store = store.clone();
-                // Nothing was deleted when the limits stopped it, so it is
-                // safe to run the same selection again without them.
+                // Nada se borró cuando los límites lo detuvieron, así que es
+                // seguro volver a ejecutar la misma selección sin ellos.
                 let allow: Box<dyn Fn()> = Box::new(move || {
                     let unlimited = CleanOptions {
                         max_files_per_operation: usize::MAX,

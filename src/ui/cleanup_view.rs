@@ -1,8 +1,8 @@
-//! The cleanup screen: how much of the disk is used, a thin bar coloured by
-//! group, a legend per impact with a goal slider that picks the least
-//! costly things first, a soft mosaic of what was found and an optional
-//! tree of exactly what goes.
-//! The header trash can owns the cleanup countdown.
+//! La pantalla de limpieza: cuánto del disco está usado, una barra fina
+//! coloreada por grupo, una leyenda por impacto con un deslizador de objetivo
+//! que elige primero lo menos costoso, un suave mosaico de lo encontrado y un
+//! árbol opcional de qué se va exactamente.
+//! El icono de papelera de la cabecera controla la cuenta atrás de limpieza.
 
 use super::cleanup_fx::{draw_bolt, Burst, Particles, Spinner};
 use super::mosaic::Mosaic;
@@ -20,9 +20,9 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 const COUNTDOWN_SECONDS: u32 = 5;
-/// Height of the clean pill; the bolt sits in a square of this size.
+/// Alto de la píldora de limpieza; el rayo se sitúa en un cuadrado de este tamaño.
 const CLEAN_HEIGHT: i32 = 56;
-/// Hover delay before a tile explains itself.
+/// Retardo del hover antes de que un mosaico se explique.
 const HOVER_DELAY: Duration = Duration::from_millis(250);
 const OTHER_COLOR: (f64, f64, f64) = (
     0x52 as f64 / 255.0,
@@ -30,7 +30,7 @@ const OTHER_COLOR: (f64, f64, f64) = (
     0x5b as f64 / 255.0,
 );
 
-/// Stable group colours; impact remains a separate badge.
+/// Asocia cada grupo con su estilo para mantener coherentes los colores e iconos de limpieza.
 fn group_style(kind: GroupKind) -> (&'static str, (f64, f64, f64)) {
     let (class, hex) = match kind {
         GroupKind::System => ("group-blue", 0x2563eb_u32),
@@ -56,10 +56,10 @@ fn group_style(kind: GroupKind) -> (&'static str, (f64, f64, f64)) {
 }
 
 type CleanCallback = Box<dyn Fn(ScanResult, ScanResult)>;
-/// Asked before the countdown starts; calls the closure to go ahead.
+/// Se consulta antes de que empiece la cuenta atrás; llama a la clausura para continuar.
 type ConfirmCallback = Box<dyn Fn(ScanResult, ScanResult, Box<dyn FnOnce()>)>;
 
-/// Sizes the way people read them: "64 GB", "2.7 GB", "640 MB".
+/// Abrevia una cantidad de bytes para que el tamaño quepa en los controles compactos.
 pub fn short_size(bytes: u64) -> String {
     const UNITS: [&str; 5] = ["B", "KB", "MB", "GB", "TB"];
     let mut value = bytes as f64;
@@ -75,8 +75,8 @@ pub fn short_size(bytes: u64) -> String {
     }
 }
 
-/// Width of the widest text `short_size` can produce, in `label`'s font:
-/// the counter keeps this width so changing digits never resize the pill.
+/// Calcula el espacio de texto necesario para evitar que los indicadores cambien de ancho al
+/// actualizarse.
 fn widest_size(label: &gtk4::Label) -> i32 {
     ["B", "KB", "MB", "GB", "TB"]
         .iter()
@@ -95,13 +95,13 @@ struct Widgets {
     particles: Particles,
     used_label: gtk4::Label,
     disk_label: gtk4::Label,
-    /// "−36 GB": what the selection takes off the disk.
+    /// «−36 GB»: lo que la selección quita del disco.
     delta_label: gtk4::Label,
     free_label: gtk4::Label,
     bar: gtk4::DrawingArea,
-    /// One usage line and bar per other disk the plan has items on.
+    /// Una línea de uso y barra por cada disco distinto con elementos del plan.
     other_disks: gtk4::Box,
-    /// Selected size per impact, in `Impact::ALL` order.
+    /// Tamaño seleccionado por impacto, en el orden de `Impact::ALL`.
     impact_labels: Vec<gtk4::Label>,
     summary_label: gtk4::Label,
     goal: gtk4::Scale,
@@ -113,8 +113,8 @@ struct Widgets {
     tree: gtk4::Box,
     clean_button: gtk4::Button,
     clean_label: gtk4::Label,
-    /// While cleaning: what is gone so far, in a fixed-width slot so the
-    /// pill does not twitch as the digits change.
+    /// Durante la limpieza: lo que ya se fue, en un hueco de ancho fijo para
+    /// que la píldora no tiemble al cambiar los dígitos.
     count_label: gtk4::Label,
     scan_button: gtk4::Button,
     ring: gtk4::DrawingArea,
@@ -124,14 +124,14 @@ struct Tile {
     button: gtk4::Button,
     selected: gtk4::Label,
     offered: gtk4::Label,
-    /// "📌 47 GB": what the group holds but does not offer.
+    /// «📌 47 GB»: lo que el grupo contiene pero no ofrece.
     locked: gtk4::Box,
     locked_label: gtk4::Label,
     popover: gtk4::Popover,
     popover_freed: gtk4::Label,
 }
 
-/// Usage line and bar of a disk other than the home one, such as `/home2`.
+/// Línea de uso y barra de un disco distinto del personal, como `/home2`.
 struct OtherDisk {
     mount: String,
     total: u64,
@@ -142,7 +142,8 @@ struct OtherDisk {
     bar: gtk4::DrawingArea,
 }
 
-/// Total and used bytes of the filesystem mounted at `mount`.
+/// Consulta los bytes totales y usados del sistema de archivos del montaje indicado para
+/// presentar su ocupación.
 fn disk_space(mount: &str) -> Option<(u64, u64)> {
     let path = std::ffi::CString::new(mount).ok()?;
     let mut stat: libc::statvfs = unsafe { std::mem::zeroed() };
@@ -159,32 +160,32 @@ struct State {
     plan: RefCell<CleanupPlan>,
     disk_total: Cell<u64>,
     disk_used: Cell<u64>,
-    /// Set while code, not the user, changes a control.
+    /// Activado mientras el código, y no el usuario, cambia un control.
     updating: Cell<bool>,
-    /// Tree nodes the user opened ("t0", "gSystem"…).
+    /// Nodos del árbol que el usuario abrió («t0», «gSystem»…).
     open: RefCell<HashSet<String>>,
-    /// Groups listed in the tree. A group stays once listed, so unticking
-    /// all of it to pick items one by one does not make it vanish.
+    /// Grupos listados en el árbol. Un grupo permanece una vez listado, para que
+    /// desmarcarlo todo para elegir elementos uno a uno no lo haga desaparecer.
     shown: RefCell<HashSet<GroupKind>>,
     tiles: RefCell<Vec<Tile>>,
     other_disks: RefCell<Vec<Rc<OtherDisk>>>,
     countdown: Cell<Option<u32>>,
-    /// When the countdown began, so the ring can sweep smoothly.
+    /// Cuándo comenzó la cuenta atrás, para que el anillo barra con suavidad.
     countdown_started: Cell<Option<Instant>>,
     ring_tick: RefCell<Option<gtk4::TickCallbackId>>,
-    /// Bolt charge, 0–1, while the cleanup launches.
+    /// Carga del rayo, 0–1, mientras la limpieza se lanza.
     lid: Cell<f64>,
-    /// When the launch began, so the bolt's rays can spin.
+    /// Cuándo comenzó el lanzamiento, para que los rayos del rayo giren.
     launch_started: Cell<Option<Instant>>,
     launch_tick: RefCell<Option<gtk4::TickCallbackId>>,
     lid_tick: RefCell<Option<gtk4::TickCallbackId>>,
-    /// Tree node just opened ("*" = the whole tree): its rows slide in.
+    /// Nodo del árbol recién abierto («*» = todo el árbol): sus filas entran deslizándose.
     fresh: RefCell<Option<String>>,
-    /// A cleanup is running: particles stream into the button.
+    /// Hay una limpieza en marcha: las partículas fluyen hacia el botón.
     launching: Cell<bool>,
     cleaning: RefCell<Option<Cleaning>>,
-    /// Bytes each group already took off the bar, eased towards what is
-    /// selected so blocks shrink instead of jumping.
+    /// Bytes que cada grupo ya quitó de la barra, aproximándose suavemente a lo
+    /// seleccionado para que los bloques se encojan en lugar de saltar.
     bar_gone: RefCell<Vec<f64>>,
     bar_tick: RefCell<Option<gtk4::TickCallbackId>>,
     countdown_source: RefCell<Option<glib::SourceId>>,
@@ -195,7 +196,7 @@ struct State {
     w: Widgets,
 }
 
-/// The cleanup the button is counting.
+/// La limpieza que el botón está contando.
 struct Cleaning {
     total: u64,
     progress: Arc<CleanProgress>,
@@ -210,6 +211,8 @@ pub struct CleanupView {
 }
 
 impl CleanupView {
+    /// Inicializa el estado y las dependencias de este componente para gestionar la
+    /// presentación del plan.
     pub fn new(on_clean: impl Fn(ScanResult, ScanResult) + 'static) -> Self {
         let root = gtk4::Box::new(gtk4::Orientation::Vertical, 0);
         root.add_css_class("cleanup-view");
@@ -219,8 +222,8 @@ impl CleanupView {
         stack.set_transition_type(gtk4::StackTransitionType::Crossfade);
         stack.set_transition_duration(crate::theme::transition_duration(&root, 150));
 
-        // Status page: scanning, nothing found, cancelled.
-        // Centred in the space under the disk bar, large and frameless.
+        // Página de estado: analizando, nada encontrado, cancelado.
+        // Centrada en el espacio bajo la barra de disco, grande y sin marco.
         let status = gtk4::Box::new(gtk4::Orientation::Vertical, 20);
         status.add_css_class("cleanup-status");
         status.set_valign(gtk4::Align::Center);
@@ -241,7 +244,7 @@ impl CleanupView {
         scan_button.set_child(Some(&crate::ui::icon_image("ui/reload")));
         scan_button.set_valign(gtk4::Align::Center);
 
-        // "402 GB used of 512 GB ……… 110 GB free", then the disk bar.
+        // «402 GB usados de 512 GB ……… 110 GB libres» y, después, la barra de disco.
         let usage = gtk4::Box::new(gtk4::Orientation::Horizontal, 8);
         let used_label = gtk4::Label::new(Some("—"));
         used_label.add_css_class("usage-value");
@@ -265,7 +268,7 @@ impl CleanupView {
         let bar = gtk4::DrawingArea::new();
         bar.set_content_height(12);
 
-        // Impact legend on the left, goal slider on the right.
+        // Leyenda de impacto a la izquierda, deslizador de objetivo a la derecha.
         let legend_row = gtk4::Box::new(gtk4::Orientation::Horizontal, 16);
         let mut impact_labels = Vec::new();
         for impact in Impact::ALL {
@@ -352,8 +355,8 @@ impl CleanupView {
         let clean_button = gtk4::Button::new();
         clean_button.add_css_class("clean-go");
         clean_button.set_valign(gtk4::Align::Center);
-        // A blue pill: the drawing paints the pill and the bolt on its
-        // left, the label sits on top and decides how wide it is.
+        // Una píldora azul: el dibujo pinta la píldora y el rayo en su lado
+        // izquierdo, la etiqueta se sitúa encima y decide lo ancha que es.
         let ring = gtk4::DrawingArea::new();
         ring.set_content_height(CLEAN_HEIGHT);
         let clean_label = gtk4::Label::new(Some(&tr("Clean")));
@@ -463,20 +466,23 @@ impl CleanupView {
         view
     }
 
+    /// Devuelve el contenedor visual para integrar este componente en la interfaz.
     pub fn widget(&self) -> &gtk4::Box {
         &self.root
     }
 
+    /// Expone el botón de análisis para conectarlo a la navegación y a las acciones de ventana.
     pub fn scan_button(&self) -> &gtk4::Button {
         &self.state.w.scan_button
     }
 
-    /// The trash button; the page floats it above its scrolled content.
+    /// Expone el botón de limpieza para coordinar su disponibilidad y sus acciones.
     pub fn clean_button(&self) -> &gtk4::Button {
         &self.state.w.clean_button
     }
 
-    /// Check the selection (safety limits…) before the countdown starts.
+    /// Registra la validación previa para comprobar la selección antes de iniciar la cuenta
+    /// atrás.
     pub fn set_confirm(
         &self,
         confirm: impl Fn(ScanResult, ScanResult, Box<dyn FnOnce()>) + 'static,
@@ -484,6 +490,7 @@ impl CleanupView {
         self.state.confirm.replace(Some(Box::new(confirm)));
     }
 
+    /// Conecta los controles del plan para responder a selección, análisis y limpieza.
     fn connect_signals(&self) {
         let w = &self.state.w;
 
@@ -510,7 +517,7 @@ impl CleanupView {
         w.details_switch.connect_active_notify(move |switch| {
             if let Some(view) = view.upgrade() {
                 if switch.is_active() {
-                    // Rows slide in one after another as the tree opens.
+                    // Las filas entran deslizándose una tras otra mientras el árbol se abre.
                     view.state.fresh.replace(Some("*".into()));
                     view.rebuild_tree();
                 }
@@ -540,6 +547,7 @@ impl CleanupView {
         });
     }
 
+    /// Crea una referencia débil para observar el componente sin prolongar su ciclo de vida.
     fn downgrade(&self) -> WeakView {
         WeakView {
             root: self.root.downgrade(),
@@ -547,10 +555,12 @@ impl CleanupView {
         }
     }
 
+    /// Presenta el estado de análisis para indicar que el plan todavía se está construyendo.
     pub fn show_scanning(&self) {
         self.show_status(&tr("Looking for what can be cleaned…"), true);
     }
 
+    /// Actualiza el mensaje del plan para comunicar su estado o el resultado de una acción.
     pub fn show_status(&self, text: &str, busy: bool) {
         self.cancel_countdown();
         let w = &self.state.w;
@@ -561,22 +571,24 @@ impl CleanupView {
         self.refresh_button();
     }
 
+    /// Consulta si la limpieza está en fase de lanzamiento para evitar iniciarla dos veces.
     pub fn is_launching(&self) -> bool {
         self.state.launching.get()
     }
 
+    /// Consulta si se está construyendo el plan para coordinar los controles de limpieza.
     pub fn is_scanning(&self) -> bool {
         self.state.w.spinner.is_spinning()
     }
 
-    /// Disk the plan is measured against.
+    /// Aplica la medición del disco para calcular y mostrar la ocupación prevista.
     pub fn set_disk(&self, total: u64, used: u64) {
         self.state.disk_total.set(total);
         self.state.disk_used.set(used);
         self.refresh_figures();
     }
 
-    /// Lock the button while another operation runs.
+    /// Ajusta la interacción de la vista para impedir cambios cuando el flujo no los permite.
     pub fn set_enabled(&self, enabled: bool) {
         self.state.enabled.set(enabled);
         if !enabled {
@@ -585,6 +597,8 @@ impl CleanupView {
         self.refresh_button();
     }
 
+    /// Sustituye el plan y reconstruye su presentación para mostrar los objetivos recién
+    /// analizados.
     pub fn set_plan(&self, mut plan: CleanupPlan) {
         self.cancel_countdown();
         let w = &self.state.w;
@@ -603,8 +617,8 @@ impl CleanupView {
         self.show_plan();
     }
 
-    /// Show what the cleanup actually removed, keeping the selection and
-    /// which rows are expanded.
+    /// Retira lo realmente limpiado y conserva la selección y las filas desplegadas para
+    /// mantener el contexto de revisión.
     pub fn remove_cleaned(&self, cleaned_paths: &HashSet<PathBuf>) -> u64 {
         if cleaned_paths.is_empty() {
             return self.state.plan.borrow().total_size();
@@ -612,8 +626,8 @@ impl CleanupView {
         self.cancel_countdown();
         let before = self.state.plan.borrow().home_total_size();
         self.state.plan.borrow_mut().remove_cleaned(cleaned_paths);
-        // Until the disk is measured again, count what went as freed so
-        // the bar does not grow back for a moment.
+        // Hasta que se vuelva a medir el disco, contar lo que se fue como liberado
+        // para que la barra no vuelva a crecer por un momento.
         let removed = before.saturating_sub(self.state.plan.borrow().home_total_size());
         self.state
             .disk_used
@@ -624,6 +638,7 @@ impl CleanupView {
         self.state.plan.borrow().total_size()
     }
 
+    /// Presenta el plan disponible para permitir revisar grupos, tamaños y selección.
     fn show_plan(&self) {
         let w = &self.state.w;
         let plan = self.state.plan.borrow();
@@ -648,6 +663,7 @@ impl CleanupView {
         self.refresh();
     }
 
+    /// Construye las tarjetas de grupo para organizar los objetivos por tipo de impacto.
     fn build_tiles(&self) {
         for tile in self.state.tiles.borrow_mut().drain(..) {
             tile.popover.unparent();
@@ -658,7 +674,7 @@ impl CleanupView {
         let mut tiles = Vec::new();
         for (index, group) in plan.groups.iter().enumerate() {
             let tile = self.build_tile(index, group);
-            // Small groups still get a readable tile.
+            // Los grupos pequeños también reciben un mosaico legible.
             let weight = (group.size() as f64 / total).max(0.06);
             widgets.push((tile.button.clone().upcast::<gtk4::Widget>(), weight));
             tiles.push(tile);
@@ -668,13 +684,14 @@ impl CleanupView {
         self.state.tiles.replace(tiles);
     }
 
+    /// Construye la tarjeta de un grupo para mostrar su selección y su espacio recuperable.
     fn build_tile(&self, index: usize, group: &PlanGroup) -> Tile {
         let impact = group.impact();
         let button = gtk4::Button::new();
         button.add_css_class("mosaic-tile");
         button.add_css_class(group_style(group.kind).0);
         let content = gtk4::Box::new(gtk4::Orientation::Vertical, 0);
-        // Top: impact on the right; the tile's colour shows the tick.
+        // Parte superior: el impacto a la derecha; el color del mosaico muestra la marca.
         let top = gtk4::Box::new(gtk4::Orientation::Horizontal, 8);
         let spacer = gtk4::Box::new(gtk4::Orientation::Horizontal, 0);
         spacer.set_hexpand(true);
@@ -694,7 +711,7 @@ impl CleanupView {
         }
         top.append(&spacer);
         top.append(&impact_icon);
-        // Bottom: name, then "3.9 GB of 4.2 GB".
+        // Parte inferior: el nombre y después «3.9 GB de 4.2 GB».
         let title = gtk4::Label::new(Some(&tr(group.kind.title())));
         title.add_css_class("tile-title");
         title.set_ellipsize(gtk4::pango::EllipsizeMode::End);
@@ -747,7 +764,7 @@ impl CleanupView {
         motion.connect_enter(move |_, _, _| {
             let Some(view) = view.upgrade() else { return };
             view.cancel_hover();
-            // A missed leave event must not leave another card open.
+            // Un evento de salida perdido no debe dejar otra tarjeta abierta.
             for tile in view.state.tiles.borrow().iter() {
                 if tile.popover != shown {
                     tile.popover.popdown();
@@ -756,8 +773,8 @@ impl CleanupView {
             let popover = shown.clone();
             let fired = view.downgrade();
             let source = glib::timeout_add_local_once(HOVER_DELAY, move || {
-                // The source is gone once it runs; forget its id so a later
-                // leave does not try to remove it again.
+                // El origen desaparece en cuanto se ejecuta; olvidar su id para que una
+                // salida posterior no intente eliminarlo otra vez.
                 if let Some(view) = fired.upgrade() {
                     view.state.hover_source.take();
                 }
@@ -786,13 +803,15 @@ impl CleanupView {
         }
     }
 
+    /// Cancela el resaltado pendiente para no conservar un grupo señalado que ya no
+    /// corresponde.
     fn cancel_hover(&self) {
         if let Some(source) = self.state.hover_source.take() {
             source.remove();
         }
     }
 
-    /// After a tick by hand: the slider follows what is selected.
+    /// Recalcula el plan tras una selección manual para respetar la decisión del usuario.
     fn after_manual_change(&self) {
         self.cancel_countdown();
         let selected = self.state.plan.borrow().selected_size();
@@ -802,6 +821,8 @@ impl CleanupView {
         self.refresh();
     }
 
+    /// Actualiza la vista con el estado disponible para mantener la información mostrada al
+    /// día.
     fn refresh(&self) {
         self.refresh_figures();
         self.refresh_tiles();
@@ -809,13 +830,14 @@ impl CleanupView {
         self.refresh_button();
     }
 
+    /// Actualiza los tamaños y recuentos para que el resumen coincida con la selección actual.
     fn refresh_figures(&self) {
         let w = &self.state.w;
         let total = self.state.disk_total.get();
         let used = self.state.disk_used.get();
         let plan = self.state.plan.borrow();
         let freed = plan.selected_size();
-        // Only what lives on the home disk frees space there.
+        // Solo lo que vive en el disco personal libera espacio en él.
         let freed_home = plan.home_selected_size();
         let elsewhere = plan.other_disks_selected();
         for (label, impact) in w.impact_labels.iter().zip(Impact::ALL) {
@@ -846,8 +868,7 @@ impl CleanupView {
         self.refresh_other_disks();
     }
 
-    /// The bar and the usage line show the disk after the cleanup: what
-    /// is selected leaves the bar and the figures follow, easing there.
+    /// Anima la barra de ocupación hacia su nuevo valor para hacer legible el cambio previsto.
     fn ease_bar(&self) {
         let targets: Vec<f64> = self
             .state
@@ -917,11 +938,14 @@ impl CleanupView {
         self.state.bar_tick.replace(Some(tick));
     }
 
+    /// Comprueba si terminó la transición para detener sus actualizaciones por fotograma.
     fn settled(&self, targets: &[f64]) -> bool {
         let gone = self.state.bar_gone.borrow();
         gone.len() == targets.len() && gone.iter().zip(targets).all(|(a, b)| a == b)
     }
 
+    /// Presenta el uso del disco y la recuperación prevista para contextualizar el plan
+    /// seleccionado.
     fn show_usage(&self) {
         let w = &self.state.w;
         w.bar.queue_draw();
@@ -944,8 +968,8 @@ impl CleanupView {
         ));
     }
 
-    /// A usage line and bar under the main one for each other disk the
-    /// plan has items on, measured now.
+    /// Construye indicadores separados de otros discos para no mezclar sus bytes con el volumen
+    /// personal.
     fn build_other_disks(&self) {
         let container = &self.state.w.other_disks;
         while let Some(child) = container.first_child() {
@@ -1013,6 +1037,8 @@ impl CleanupView {
         self.state.other_disks.replace(rows);
     }
 
+    /// Actualiza los indicadores de otros volúmenes para reflejar la selección de sus
+    /// objetivos.
     fn refresh_other_disks(&self) {
         let plan = self.state.plan.borrow();
         for disk in self.state.other_disks.borrow().iter() {
@@ -1035,10 +1061,12 @@ impl CleanupView {
         }
     }
 
+    /// Actualiza las tarjetas de grupo para mostrar los tamaños y estados de selección
+    /// vigentes.
     fn refresh_tiles(&self) {
         let plan = self.state.plan.borrow();
         for (tile, group) in self.state.tiles.borrow().iter().zip(&plan.groups) {
-            // Picked tiles turn solid, partly picked ones half way.
+            // Los mosaicos elegidos se vuelven sólidos y los parcialmente elegidos, a medias.
             let class = match group.state() {
                 Tick::None => "off",
                 Tick::Some => "partial",
@@ -1083,10 +1111,11 @@ impl CleanupView {
         }
     }
 
+    /// Ajusta el botón de limpieza para reflejar si la selección puede ejecutarse.
     fn refresh_button(&self) {
         let w = &self.state.w;
         if let Some(cleaning) = self.state.cleaning.borrow().as_ref() {
-            // The button counts what is gone; a tap cancels.
+            // El botón cuenta lo que se ha ido; pulsarlo cancela.
             let cancelling = cleaning.cancel.load(Ordering::Relaxed);
             let done = cleaning
                 .progress
@@ -1148,14 +1177,15 @@ impl CleanupView {
         w.ring.queue_draw();
     }
 
-    /// Start the countdown as if the trash can was pressed, when there is
-    /// something to clean and no countdown is running yet.
+    /// Solicita iniciar la cuenta atrás de la selección para ofrecer tiempo de cancelación
+    /// antes de limpiar.
     pub fn start_clean_countdown(&self) {
         if self.can_start_countdown() {
             self.confirm_then_countdown();
         }
     }
 
+    /// Comprueba que el estado y la selección permiten iniciar la cuenta atrás de limpieza.
     fn can_start_countdown(&self) -> bool {
         self.state.enabled.get()
             && !self.state.launching.get()
@@ -1164,8 +1194,8 @@ impl CleanupView {
             && self.state.w.stack.visible_child_name().as_deref() == Some("plan")
     }
 
-    /// Warnings come first, so nothing animates for a cleanup that is
-    /// then refused.
+    /// Ejecuta la validación previa y solo inicia la cuenta atrás cuando la selección queda
+    /// autorizada.
     fn confirm_then_countdown(&self) {
         let confirmed = self.state.confirm.borrow().is_some();
         let view = self.downgrade();
@@ -1188,10 +1218,12 @@ impl CleanupView {
         }
     }
 
+    /// Activa el temporizador de limpieza para mostrar el tiempo restante antes de ejecutar el
+    /// plan.
     fn start_countdown(&self) {
         self.state.countdown.set(Some(COUNTDOWN_SECONDS));
         self.state.countdown_started.set(Some(Instant::now()));
-        // Redraw the ring every frame so it sweeps instead of ticking.
+        // Redibujar el anillo en cada fotograma para que barra en lugar de marcar pasos.
         let started = self.state.countdown_started.get();
         let view = self.downgrade();
         let id = self.state.w.ring.add_tick_callback(move |ring, _| {
@@ -1230,6 +1262,7 @@ impl CleanupView {
         self.state.countdown_source.replace(Some(source));
     }
 
+    /// Detiene la animación circular del botón para cerrar la fase de cuenta atrás.
     fn stop_ring(&self) {
         self.state.countdown_started.set(None);
         if let Some(id) = self.state.ring_tick.take() {
@@ -1237,16 +1270,15 @@ impl CleanupView {
         }
     }
 
-    /// The countdown ran out: hand the selection over. The page calls
-    /// `track_cleanup` once the cleanup really starts.
+    /// Emite la limpieza seleccionada una vez terminada la cuenta atrás para iniciar su
+    /// ejecución.
     fn launch_cleanup(&self) {
         let (private, bulk) = self.state.plan.borrow().selected_results();
         (self.state.on_clean)(private, bulk);
     }
 
-    /// A cleanup of `total` bytes is running: the button counts it and
-    /// particles stream from the picked tiles into it until
-    /// `finish_cleanup`. Tapping the button sets `cancel`.
+    /// Sigue la limpieza de los bytes indicados y emite partículas desde las tarjetas
+    /// seleccionadas; pulsar el botón solicita cancelación.
     pub fn track_cleanup(&self, total: u64, progress: Arc<CleanProgress>, cancel: Arc<AtomicBool>) {
         self.finish_cleanup();
         self.cancel_countdown();
@@ -1295,7 +1327,7 @@ impl CleanupView {
         w.scan_button.set_sensitive(false);
         self.animate_lid(true);
         if crate::theme::transition_duration(&self.root, 1) > 0 {
-            // Keep the charging bolt moving for as long as it runs.
+            // Mantener el rayo cargándose en movimiento mientras dure la ejecución.
             self.state.launch_started.set(Some(Instant::now()));
             let view = self.downgrade();
             let tick = w.ring.add_tick_callback(move |ring, _| {
@@ -1332,8 +1364,8 @@ impl CleanupView {
         self.refresh_button();
     }
 
-    /// The cleanup ended (or never started): stop the stream and give the
-    /// button back.
+    /// Finaliza el seguimiento y restaura los controles para revisar el resultado de la
+    /// limpieza.
     pub fn finish_cleanup(&self) {
         let Some(cleaning) = self.state.cleaning.take() else {
             return;
@@ -1354,6 +1386,7 @@ impl CleanupView {
         self.refresh_button();
     }
 
+    /// Anima la tapa de la papelera para acompañar visualmente la retirada de elementos.
     fn animate_lid(&self, open: bool) {
         if let Some(tick) = self.state.lid_tick.take() {
             tick.remove();
@@ -1385,6 +1418,8 @@ impl CleanupView {
         self.state.lid_tick.replace(Some(tick));
     }
 
+    /// Cancela el lanzamiento pendiente y devuelve la selección a revisión sin ejecutar la
+    /// limpieza.
     fn cancel_countdown(&self) {
         self.stop_ring();
         if let Some(source) = self.state.countdown_source.take() {
@@ -1395,8 +1430,8 @@ impl CleanupView {
         }
     }
 
-    /// Impact → group → item, each level with a tri-state tick and a
-    /// chevron. Only groups with something ticked are listed.
+    /// Construye el árbol de impacto, grupo y elemento con selección de tres estados; solo
+    /// muestra grupos con algún objetivo marcado.
     fn rebuild_tree(&self) {
         let w = &self.state.w;
         while let Some(child) = w.tree.first_child() {
@@ -1548,7 +1583,7 @@ impl CleanupView {
                                 } else {
                                     "Changed recently, so it is not picked for you"
                                 })));
-                                // Before the size label.
+                                // Antes de la etiqueta de tamaño.
                                 if let Some(size) = row.last_child() {
                                     pin.insert_before(&row, Some(&size));
                                 }
@@ -1569,13 +1604,15 @@ impl CleanupView {
             }
             w.tree.append(&section);
         }
-        // Staggered entrance; CSS skips it when animations are off.
+        // Entrada escalonada; CSS la omite cuando las animaciones están desactivadas.
         for (index, row) in entering.iter().enumerate() {
             row.add_css_class("enter");
             row.add_css_class(&format!("enter-{}", index.min(15)));
         }
     }
 
+    /// Construye una fila del árbol con su selección para revisar objetivos individuales del
+    /// grupo.
     #[allow(clippy::too_many_arguments)]
     fn tree_row(
         &self,
@@ -1624,7 +1661,7 @@ impl CleanupView {
         {
             let on_toggle = on_toggle.clone();
             check.connect_toggled(move |check| {
-                // Some → All, All → None, None → All.
+                // Algunos → Todos, Todos → Ninguno, Ninguno → Todos.
                 let on = check.is_active() || check.is_inconsistent();
                 let on_toggle = on_toggle.clone();
                 glib::idle_add_local_once(move || on_toggle(on));
@@ -1658,7 +1695,7 @@ impl CleanupView {
         size_label.add_css_class("numeric");
         row.append(&size_label);
 
-        // A click anywhere on the row ticks it, like the checkbox.
+        // Un clic en cualquier parte de la fila la marca, como la casilla.
         let click = gtk4::GestureClick::new();
         let check_weak = check.downgrade();
         click.connect_released(move |gesture, _, x, y| {
@@ -1666,7 +1703,7 @@ impl CleanupView {
                 return;
             };
             let Some(row) = gesture.widget() else { return };
-            // Buttons inside the row handle their own clicks.
+            // Los botones dentro de la fila gestionan sus propios clics.
             if let Some(target) = row.pick(x, y, gtk4::PickFlags::DEFAULT) {
                 if target.ancestor(gtk4::Button::static_type()).is_some()
                     || target.ancestor(gtk4::CheckButton::static_type()).is_some()
@@ -1691,6 +1728,8 @@ struct WeakView {
 }
 
 impl WeakView {
+    /// Recupera el componente si sigue existiendo para ejecutar una acción sin retenerlo
+    /// indefinidamente.
     fn upgrade(&self) -> Option<CleanupView> {
         Some(CleanupView {
             root: self.root.upgrade()?,
@@ -1699,7 +1738,7 @@ impl WeakView {
     }
 }
 
-/// Hover card: what it is, what deleting it means, how it comes back.
+/// Construye la explicación emergente del objetivo para ayudar a decidir si debe limpiarse.
 fn explanation_popover(group: &PlanGroup) -> (gtk4::Popover, gtk4::Label) {
     let impact = group.impact();
     let popover = gtk4::Popover::new();
@@ -1766,8 +1805,8 @@ fn explanation_popover(group: &PlanGroup) -> (gtk4::Popover, gtk4::Label) {
     (popover, freed)
 }
 
-/// Bytes of a group nobody picked that it does not offer: changed
-/// recently or in use.
+/// Calcula los bytes no ofrecidos de un grupo sin selección para explicar el espacio protegido
+/// por uso o cambios recientes.
 fn locked_size(group: &PlanGroup) -> u64 {
     group
         .items
@@ -1777,10 +1816,12 @@ fn locked_size(group: &PlanGroup) -> u64 {
         .sum()
 }
 
+/// Aplica un color al contexto de dibujo para compartir la paleta de los indicadores.
 fn set_rgb(cr: &gtk4::cairo::Context, (r, g, b): (f64, f64, f64), alpha: f64) {
     cr.set_source_rgba(r, g, b, alpha);
 }
 
+/// Traza un contorno redondeado para mantener el estilo de los elementos dibujados.
 fn rounded(cr: &gtk4::cairo::Context, x: f64, y: f64, w: f64, h: f64, r: f64) {
     use std::f64::consts::PI;
     cr.new_sub_path();
@@ -1791,7 +1832,7 @@ fn rounded(cr: &gtk4::cairo::Context, x: f64, y: f64, w: f64, h: f64, r: f64) {
     cr.close_path();
 }
 
-/// "🖴 /home2": the disk an item lives on when it is not the home one.
+/// Construye un indicador de volumen para presentar por separado el espacio de cada disco.
 fn disk_chip(disk: &str, tooltip: &str) -> gtk4::Box {
     let chip = gtk4::Box::new(gtk4::Orientation::Horizontal, 4);
     chip.add_css_class("disk-chip");
@@ -1804,8 +1845,8 @@ fn disk_chip(disk: &str, tooltip: &str) -> gtk4::Box {
     chip
 }
 
-/// Another disk after the cleanup, drawn like the home one: other files,
-/// then what each group keeps there, then free space.
+/// Dibuja la ocupación de un volumen secundario para mostrar el efecto de sus objetivos
+/// seleccionados.
 fn draw_other_bar(
     state: &State,
     disk: &OtherDisk,
@@ -1852,8 +1893,7 @@ fn draw_other_bar(
     }
 }
 
-/// The whole disk as it will be after the cleanup: your files, then what
-/// each group keeps, then free space. Selected bytes leave the bar.
+/// Dibuja la ocupación actual y prevista del disco para visualizar el espacio recuperable.
 fn draw_bar(state: &State, cr: &gtk4::cairo::Context, width: f64, height: f64) {
     let total = state.disk_total.get();
     if total == 0 {
@@ -1862,7 +1902,7 @@ fn draw_bar(state: &State, cr: &gtk4::cairo::Context, width: f64, height: f64) {
     let plan = state.plan.borrow();
     let gone = state.bar_gone.borrow();
     let used = state.disk_used.get();
-    // The bar is the home disk: items on other disks are not in it.
+    // La barra es el disco personal: los elementos de otros discos no están en ella.
     let found = plan.home_total_size().min(used);
     let scale = width / total as f64;
 
@@ -1889,8 +1929,8 @@ fn draw_bar(state: &State, cr: &gtk4::cairo::Context, width: f64, height: f64) {
     }
     x += other;
 
-    // Each group is one block of what it keeps; a thin gap of track
-    // separates blocks.
+    // Cada grupo es un bloque de lo que conserva; una fina separación de pista
+    // divide los bloques.
     for (index, group) in plan.groups.iter().enumerate() {
         let removed = gone
             .get(index)
@@ -1900,8 +1940,8 @@ fn draw_bar(state: &State, cr: &gtk4::cairo::Context, width: f64, height: f64) {
         if kept <= 0.0 {
             continue;
         }
-        // What the group does not offer (recent or in use) stays, faint
-        // and striped, after what you could still pick.
+        // Lo que el grupo no ofrece (reciente o en uso) permanece, tenue y
+        // rayado, después de lo que aún podrías elegir.
         let locked = (locked_size(group) as f64 * scale).min(kept);
         let open = kept - locked;
         let rgb = group_style(group.kind).1;
@@ -1938,11 +1978,7 @@ fn draw_bar(state: &State, cr: &gtk4::cairo::Context, width: f64, height: f64) {
     }
 }
 
-/// The clean button wears the app icon: a blue pill with a top
-/// shine, a glassy rim and the white bolt. While counting down a white
-/// ring sweeps around the seconds left, a sheen crosses the tile every
-/// second and the glow pulses; while the cleanup launches the bolt
-/// charges up and throws out rays.
+/// Dibuja el botón y su progreso para representar las fases de cuenta atrás y limpieza.
 fn draw_clean_button(state: &State, cr: &gtk4::cairo::Context, width: f64, height: f64) {
     use std::f64::consts::PI;
     let counting = state.countdown.get().is_some();
@@ -1957,8 +1993,8 @@ fn draw_clean_button(state: &State, cr: &gtk4::cairo::Context, width: f64, heigh
         None => f64::from(state.countdown.get().unwrap_or(0)),
     };
     let fraction = remaining / total;
-    // The pill fills the area; the bolt and the ring live in the square
-    // on its left end.
+    // La píldora llena el área; el rayo y el anillo viven en el cuadrado de
+    // su extremo izquierdo.
     let (x, y, pill_w, side) = (1.0, 1.0, width - 2.0, height - 2.0);
     let radius = side / 2.0;
     let (cx, cy) = (x + side / 2.0 + 2.0, y + side / 2.0);
@@ -1971,7 +2007,7 @@ fn draw_clean_button(state: &State, cr: &gtk4::cairo::Context, width: f64, heigh
         .map(|started| started.elapsed().as_secs_f64())
         .unwrap_or(0.0);
 
-    // Tile: the icon's sky-to-deep blue, brighter as the end nears.
+    // Mosaico: el azul cielo a profundo del icono, más brillante cuanto más cerca el final.
     rounded(cr, x, y, pill_w, side, radius);
     if active {
         let heat = if counting { 1.0 - fraction } else { charge };
@@ -1987,7 +2023,7 @@ fn draw_clean_button(state: &State, cr: &gtk4::cairo::Context, width: f64, heigh
     let _ = cr.fill_preserve();
     cr.save().ok();
     cr.clip();
-    // While cleaning, a lighter band fills the pill as bytes go.
+    // Durante la limpieza, una banda más clara llena la píldora a medida que avanzan los bytes.
     if let Some(cleaning) = state.cleaning.borrow().as_ref() {
         let done = cleaning.progress.bytes_done.load(Ordering::Relaxed) as f64;
         let share = (done / cleaning.total.max(1) as f64).clamp(0.0, 1.0);
@@ -1996,13 +2032,13 @@ fn draw_clean_button(state: &State, cr: &gtk4::cairo::Context, width: f64, heigh
         let _ = cr.fill();
     }
     if active {
-        // Top shine, as on the icon.
+        // Brillo superior, como en el icono.
         let shine = gtk4::cairo::LinearGradient::new(mid, y, mid, y + side * 0.6);
         shine.add_color_stop_rgba(0.0, 1.0, 1.0, 1.0, 0.34);
         shine.add_color_stop_rgba(1.0, 1.0, 1.0, 1.0, 0.0);
         let _ = cr.set_source(&shine);
         let _ = cr.paint();
-        // A sheen sweeps across once per second of the countdown.
+        // Un reflejo recorre la píldora una vez por segundo de la cuenta atrás.
         if counting {
             let pass = elapsed.fract();
             let sx = x - side + pass * (pill_w + side * 1.5);
@@ -2015,7 +2051,7 @@ fn draw_clean_button(state: &State, cr: &gtk4::cairo::Context, width: f64, heigh
         }
     }
     cr.restore().ok();
-    // Glassy rim: bright on top, faint in the middle, soft below.
+    // Borde vidriado: brillante arriba, tenue en el medio y suave abajo.
     if active {
         rounded(
             cr,
@@ -2043,7 +2079,7 @@ fn draw_clean_button(state: &State, cr: &gtk4::cairo::Context, width: f64, heigh
             return;
         }
         if charge > 0.0 {
-            // Rays spin out of the bolt while it charges.
+            // Rayos que giran alrededor del rayo mientras se carga.
             let spin = launch_time * 2.4;
             cr.set_line_cap(gtk4::cairo::LineCap::Round);
             for k in 0..8 {
@@ -2071,7 +2107,7 @@ fn draw_clean_button(state: &State, cr: &gtk4::cairo::Context, width: f64, heigh
         );
         return;
     }
-    // Countdown: the glow pulses with every second.
+    // Cuenta atrás: el resplandor pulsa en cada segundo.
     let beat = 1.0 - elapsed.fract();
     let glow = gtk4::cairo::RadialGradient::new(cx, cy, 0.0, cx, cy, side * 0.5);
     glow.add_color_stop_rgba(0.0, 1.0, 1.0, 1.0, 0.28 * beat);
@@ -2089,7 +2125,7 @@ fn draw_clean_button(state: &State, cr: &gtk4::cairo::Context, width: f64, heigh
     if fraction > 0.0 {
         cr.arc(cx, cy, ring, -PI / 2.0, -PI / 2.0 + 2.0 * PI * fraction);
         let _ = cr.stroke();
-        // A bright spark rides the end of the ring.
+        // Una chispa brillante viaja en el extremo del anillo.
         let tip = -PI / 2.0 + 2.0 * PI * fraction;
         let (sx, sy) = (cx + tip.cos() * ring, cy + tip.sin() * ring);
         let spark = gtk4::cairo::RadialGradient::new(sx, sy, 0.0, sx, sy, 6.0);
@@ -2107,8 +2143,8 @@ fn draw_clean_button(state: &State, cr: &gtk4::cairo::Context, width: f64, heigh
     );
     cr.set_font_size(17.0 + 3.0 * beat * beat);
     let text = (remaining.ceil() as u32).max(1).to_string();
-    // Centre the glyph's ink, not its advance, so every digit sits in the
-    // middle of the ring and nothing shifts as the number changes.
+    // Centrar la tinta del glifo, no su avance, para que cada dígito quede en el
+    // centro del anillo y nada se desplace al cambiar el número.
     if let Ok(ext) = cr.text_extents(&text) {
         cr.move_to(
             cx - ext.x_bearing() - ext.width() / 2.0,
@@ -2122,6 +2158,7 @@ fn draw_clean_button(state: &State, cr: &gtk4::cairo::Context, width: f64, heigh
 mod tests {
     use super::short_size;
 
+    /// Verifica que los grupos del plan tienen colores diferenciados.
     #[test]
     fn group_palette_has_distinct_colours() {
         use super::*;
@@ -2179,6 +2216,8 @@ mod tests {
         }
     }
 
+    /// Verifica que los controles de cabecera conservan la selección y el comportamiento de la
+    /// cuenta atrás.
     #[test]
     #[ignore = "Requires a GTK display; run under xvfb-run with --ignored"]
     fn header_controls_keep_selection_and_countdown_behaviour() {
@@ -2282,7 +2321,7 @@ mod tests {
                 .save_to_png(path)
                 .unwrap();
         }
-        // The countdown hands the selection over right away.
+        // La cuenta atrás entrega la selección de inmediato.
         view.launch_cleanup();
         assert_eq!(calls.get(), 1);
         let progress = Arc::new(CleanProgress::default());
@@ -2302,6 +2341,7 @@ mod tests {
         window.close();
     }
 
+    /// Verifica que los tamaños compactos se presentan con el formato previsto.
     #[test]
     fn sizes_read_like_the_mockup() {
         assert_eq!(short_size(64_000_000_000), "64 GB");

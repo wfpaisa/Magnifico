@@ -2,15 +2,15 @@
 // See LICENSE for the original copyright notice.
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! Diagnostics Page - System compatibility and environment information.
+//! Página de diagnóstico - Compatibilidad del sistema e información del entorno.
 //!
-//! This page reports:
-//! - Detected desktop environment
-//! - Wayland/X11 display server
-//! - Theme mode (dark/light)
-//! - Icon resolution status
-//! - XDG portal availability
-//! - Protected paths summary
+//! Esta página informa sobre:
+//! - El entorno de escritorio detectado
+//! - El servidor gráfico Wayland/X11
+//! - El modo de tema (oscuro/claro)
+//! - El estado de resolución de iconos
+//! - La disponibilidad de portales XDG
+//! - Un resumen de las rutas protegidas
 
 use crate::i18n::{tr, tr_args};
 use crate::services::{DesktopEnvironment, DisplayServer, IconDiagnostics, IconResolver};
@@ -39,6 +39,8 @@ mod imp {
     }
 
     impl ObjectImpl for DiagnosticsPage {
+        /// Completa la inicialización del objeto GTK y conecta su interfaz después de
+        /// construirlo.
         fn constructed(&self) {
             self.parent_constructed();
             self.obj().setup_ui();
@@ -55,6 +57,8 @@ glib::wrapper! {
 }
 
 impl DiagnosticsPage {
+    /// Inicializa el estado y las dependencias de este componente para gestionar el diagnóstico
+    /// del entorno.
     pub fn new() -> Self {
         glib::Object::builder()
             .property("orientation", gtk::Orientation::Vertical)
@@ -62,8 +66,9 @@ impl DiagnosticsPage {
             .build()
     }
 
+    /// Construye los controles y conecta sus acciones para que la página pueda usarse.
     fn setup_ui(&self) {
-        // Page header
+        // Cabecera de la página
         let header_box = gtk::Box::new(gtk::Orientation::Vertical, 4);
         header_box.set_margin_start(24);
         header_box.set_margin_end(24);
@@ -86,7 +91,7 @@ impl DiagnosticsPage {
 
         self.append(&header_box);
 
-        // Scrollable content
+        // Contenido desplazable
         let scroll = gtk::ScrolledWindow::new();
         scroll.set_vexpand(true);
         scroll.set_hexpand(true);
@@ -98,28 +103,30 @@ impl DiagnosticsPage {
         content_box.set_margin_top(12);
         content_box.set_margin_bottom(24);
 
-        // Environment section
+        // Sección de entorno
         content_box.append(&self.create_environment_section());
 
-        // Display section
+        // Sección de pantalla
         content_box.append(&self.create_display_section());
 
-        // Theme section
+        // Sección de tema
         content_box.append(&self.create_theme_section());
 
-        // Icon section
+        // Sección de iconos
         content_box.append(&self.create_icon_section());
 
-        // Portals section
+        // Sección de portales
         content_box.append(&self.create_portals_section());
 
-        // Paths section
+        // Sección de rutas
         content_box.append(&self.create_paths_section());
 
         scroll.set_child(Some(&content_box));
         self.append(&scroll);
     }
 
+    /// Presenta el escritorio y la sesión detectados para contextualizar posibles problemas de
+    /// integración.
     fn create_environment_section(&self) -> adw::PreferencesGroup {
         let group = adw::PreferencesGroup::new();
         group.set_title(&tr("Desktop Environment"));
@@ -133,7 +140,7 @@ impl DiagnosticsPage {
         de_row.add_prefix(&self.create_status_icon(true));
         group.add(&de_row);
 
-        // XDG_CURRENT_DESKTOP value
+        // Valor de XDG_CURRENT_DESKTOP
         let xdg_desktop = std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_else(|_| tr("Not set"));
         let xdg_row = adw::ActionRow::builder()
             .title("XDG_CURRENT_DESKTOP")
@@ -141,7 +148,7 @@ impl DiagnosticsPage {
             .build();
         group.add(&xdg_row);
 
-        // Session type
+        // Tipo de sesión
         let session_type = std::env::var("XDG_SESSION_TYPE").unwrap_or_else(|_| tr("Unknown"));
         let session_row = adw::ActionRow::builder()
             .title("XDG_SESSION_TYPE")
@@ -152,6 +159,7 @@ impl DiagnosticsPage {
         group
     }
 
+    /// Presenta el servidor gráfico y sus características para facilitar el diagnóstico visual.
     fn create_display_section(&self) -> adw::PreferencesGroup {
         let group = adw::PreferencesGroup::new();
         group.set_title(&tr("Display Server"));
@@ -167,7 +175,7 @@ impl DiagnosticsPage {
         server_row.add_prefix(&self.create_status_icon(true));
         group.add(&server_row);
 
-        // Wayland display
+        // Display de Wayland
         if is_wayland {
             let wayland_display =
                 std::env::var("WAYLAND_DISPLAY").unwrap_or_else(|_| tr("Not set"));
@@ -177,7 +185,7 @@ impl DiagnosticsPage {
                 .build();
             group.add(&wayland_row);
         } else {
-            // X11 display
+            // Display de X11
             let x_display = std::env::var("DISPLAY").unwrap_or_else(|_| tr("Not set"));
             let x_row = adw::ActionRow::builder()
                 .title("DISPLAY")
@@ -186,7 +194,7 @@ impl DiagnosticsPage {
             group.add(&x_row);
         }
 
-        // Compatibility note
+        // Nota de compatibilidad
         let compat_row = adw::ActionRow::builder()
             .title(tr("Compatibility"))
             .subtitle(if is_wayland {
@@ -201,13 +209,14 @@ impl DiagnosticsPage {
         group
     }
 
+    /// Presenta el tema activo para comprobar la configuración de apariencia.
     fn create_theme_section(&self) -> adw::PreferencesGroup {
         let group = adw::PreferencesGroup::new();
         group.set_title(&tr("Theme"));
         group.set_description(Some(&tr("Current theme and color scheme settings")));
         let theme = ThemeSnapshot::from_widget(self);
 
-        // Get current icon theme
+        // Obtener el tema de iconos actual
         let icon_theme = IconResolver::get_current_theme_name().unwrap_or_else(|| tr("Unknown"));
         let icon_theme_row = adw::ActionRow::builder()
             .title(tr("Icon Theme"))
@@ -215,7 +224,7 @@ impl DiagnosticsPage {
             .build();
         group.add(&icon_theme_row);
 
-        // System color scheme
+        // Esquema de color del sistema
         let style_manager = adw::StyleManager::default();
         let color_scheme = if style_manager.is_dark() {
             tr("Dark")
@@ -228,7 +237,7 @@ impl DiagnosticsPage {
             .build();
         group.add(&scheme_row);
 
-        // System preference
+        // Preferencia del sistema
         let system_pref = match style_manager.color_scheme() {
             adw::ColorScheme::Default => tr("Follow System"),
             adw::ColorScheme::ForceLight => tr("Force Light"),
@@ -243,7 +252,7 @@ impl DiagnosticsPage {
             .build();
         group.add(&pref_row);
 
-        // High contrast
+        // Contraste alto
         let hc_row = adw::ActionRow::builder()
             .title(tr("High Contrast"))
             .subtitle(if theme.is_high_contrast {
@@ -276,12 +285,13 @@ impl DiagnosticsPage {
         group
     }
 
+    /// Presenta la resolución de iconos para identificar recursos ausentes o sustituidos.
     fn create_icon_section(&self) -> adw::PreferencesGroup {
         let group = adw::PreferencesGroup::new();
         group.set_title(&tr("Icon Resolution"));
         group.set_description(Some(&tr("Status of icon loading and fallbacks")));
 
-        // Test a few common icons
+        // Probar algunos iconos comunes
         let mut resolver = IconResolver::new();
         let test_icons = [
             "pc-web-browser-symbolic",
@@ -301,7 +311,7 @@ impl DiagnosticsPage {
             group.add(&row);
         }
 
-        // Summary
+        // Resumen
         let diagnostics = resolver.get_diagnostics_summary();
         *self.imp().icon_diagnostics.borrow_mut() = Some(diagnostics.clone());
 
@@ -318,6 +328,8 @@ impl DiagnosticsPage {
         group
     }
 
+    /// Presenta la disponibilidad de portales para diagnosticar la integración con servicios
+    /// del escritorio.
     fn create_portals_section(&self) -> adw::PreferencesGroup {
         let group = adw::PreferencesGroup::new();
         group.set_title(&tr("XDG Portals"));
@@ -325,7 +337,7 @@ impl DiagnosticsPage {
             "Desktop portal availability for sandboxed access",
         )));
 
-        // Portal backend (from env)
+        // Backend de portales (desde el entorno)
         let portal_backend = std::env::var("GTK_USE_PORTAL")
             .map(|v| {
                 if v == "1" {
@@ -341,7 +353,7 @@ impl DiagnosticsPage {
             .build();
         group.add(&portal_row);
 
-        // XDG_DATA_DIRS for portal lookup
+        // XDG_DATA_DIRS para la búsqueda de portales
         let data_dirs = std::env::var("XDG_DATA_DIRS")
             .unwrap_or_else(|_| "/usr/share:/usr/local/share".to_string());
         let has_portal_data = data_dirs.contains("flatpak")
@@ -361,6 +373,7 @@ impl DiagnosticsPage {
         group
     }
 
+    /// Presenta las rutas de la aplicación para localizar su configuración y recursos.
     fn create_paths_section(&self) -> adw::PreferencesGroup {
         let group = adw::PreferencesGroup::new();
         group.set_title(&tr("XDG Paths"));
@@ -389,7 +402,7 @@ impl DiagnosticsPage {
             group.add(&row);
         }
 
-        // App config directory
+        // Directorio de configuración de la aplicación
         let app_config = dirs::home_dir()
             .map(|p| p.join(".local/share/magnifico"))
             .unwrap_or_else(|| std::path::PathBuf::from(".magnifico"));
@@ -404,6 +417,8 @@ impl DiagnosticsPage {
         group
     }
 
+    /// Construye un indicador de estado para distinguir visualmente comprobaciones correctas y
+    /// advertencias.
     fn create_status_icon(&self, success: bool) -> gtk::Image {
         let icon = gtk::Image::from_icon_name(if success {
             "pc-object-select-symbolic"
@@ -414,13 +429,15 @@ impl DiagnosticsPage {
         icon
     }
 
-    /// Update icon diagnostics from an external resolver
+    /// Recalcula y muestra el diagnóstico de iconos para reflejar el tema disponible.
     pub fn update_icon_diagnostics(&self, diagnostics: IconDiagnostics) {
         *self.imp().icon_diagnostics.borrow_mut() = Some(diagnostics);
     }
 }
 
 impl Default for DiagnosticsPage {
+    /// Construye los valores iniciales de este tipo para disponer de una configuración de
+    /// referencia en el diagnóstico del entorno.
     fn default() -> Self {
         Self::new()
     }

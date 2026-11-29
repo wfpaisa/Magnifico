@@ -1,6 +1,6 @@
-//! "View files" button for a rule switch: while the switch is on, a button
-//! next to it scans just that rule and shows what it would remove, in the
-//! same layout as the dashboard's category details. Nothing is deleted.
+//! Botón "Ver archivos" para el interruptor de una regla: mientras el interruptor está activo,
+//! un botón a su lado analiza solo esa regla y muestra lo que eliminaría, con la misma
+//! disposición que los detalles de categoría del panel. No se borra nada.
 
 use super::category_detail::{build_preview, Heading};
 use super::dialogs;
@@ -13,11 +13,11 @@ use libadwaita as adw;
 use libadwaita::prelude::*;
 use std::sync::Arc;
 
-/// Scans one rule. Runs on a worker thread.
+/// Analiza una regla. Se ejecuta en un hilo de trabajo.
 pub type RuleScan = Arc<dyn Fn(&Scanner) -> ScanResult + Send + Sync>;
 
-/// Add a "View files" button before `switch` on `row`, shown only while the
-/// switch is on. Call this before adding the switch to the row.
+/// Inserta el botón de revisión antes del interruptor y lo muestra solo si está activo; debe
+/// llamarse antes de añadir el interruptor a la fila.
 pub fn attach(row: &adw::ActionRow, switch: &gtk4::Switch, title: &str, scan: RuleScan) {
     let button = gtk4::Button::from_icon_name("pc-view-list-symbolic");
     button.add_css_class("flat");
@@ -37,6 +37,7 @@ pub fn attach(row: &adw::ActionRow, switch: &gtk4::Switch, title: &str, scan: Ru
     row.add_suffix(&button);
 }
 
+/// Analiza y presenta los objetivos de la regla para mostrar su alcance real al usuario.
 fn open(parent: Option<&gtk4::Window>, title: &str, scan: RuleScan) {
     let window = adw::Window::builder()
         .modal(true)

@@ -1,8 +1,11 @@
-//! Transparent layer over the whole window where cells fly in a straight
-//! line from the overview grid to a target widget (the sidebar Trash button).
+//! Capa transparente sobre toda la ventana donde las celdas vuelan en línea
+//! recta desde la cuadrícula de vista general hasta un widget objetivo
+//! (el botón de papelera de la barra lateral).
 use gtk4::{glib, prelude::*};
 use std::{cell::RefCell, rc::Rc};
 
+/// Obtiene el tiempo de animación para calcular el desplazamiento de las partículas de
+/// limpieza.
 fn now() -> f64 {
     glib::monotonic_time() as f64 / 1e6
 }
@@ -31,6 +34,8 @@ pub struct FlightLayer {
 }
 
 impl FlightLayer {
+    /// Inicializa el estado y las dependencias de este componente para gestionar las
+    /// animaciones hacia la papelera.
     pub fn new() -> Self {
         let area = gtk4::DrawingArea::new();
         area.set_can_target(false);
@@ -51,7 +56,7 @@ impl FlightLayer {
                 if p >= 1.0 {
                     continue;
                 }
-                // Accelerates towards the Trash and shrinks on the way.
+                // Acelera hacia la papelera y se reduce por el camino.
                 let e = p * p;
                 let x = f.from.0 + (f.to.0 - f.from.0) * e;
                 let y = f.from.1 + (f.to.1 - f.from.1) * e;
@@ -66,7 +71,7 @@ impl FlightLayer {
                     .unwrap_or_else(|| gtk4::gdk::RGBA::new(0.6, 0.6, 0.6, 1.0));
                 let size = (f.size + 2.0) * (1.0 - 0.6 * e);
                 let alpha = 1.0 - ((p - 0.85) / 0.15).max(0.0);
-                // Short streak behind the cell, then the cell itself.
+                // Breve estela detrás de la celda y, después, la propia celda.
                 let back = (p - 0.12).max(0.0).powi(2);
                 cr.set_source_rgba(
                     f64::from(c.red()),
@@ -102,11 +107,13 @@ impl FlightLayer {
         Self { area, state }
     }
 
+    /// Devuelve el contenedor visual para integrar este componente en la interfaz.
     pub fn widget(&self) -> &gtk4::DrawingArea {
         &self.area
     }
 
-    /// Centre of `widget` in the layer's coordinates.
+    /// Convierte el destino a coordenadas de la capa para dirigir los elementos hacia la
+    /// papelera.
     pub fn target_point(&self, widget: &gtk4::Widget) -> (f64, f64) {
         let centre =
             gtk4::graphene::Point::new(widget.width() as f32 / 2.0, widget.height() as f32 / 2.0);
@@ -115,7 +122,7 @@ impl FlightLayer {
             .map_or((0.0, 0.0), |p| (f64::from(p.x()), f64::from(p.y())))
     }
 
-    /// Queue one cell: `origin` is (x, y, size) in the layer's coordinates.
+    /// Inicia el vuelo de los elementos limpiados para representar visualmente su retirada.
     pub fn launch(
         &self,
         origin: (f64, f64, f64),
@@ -138,6 +145,8 @@ impl FlightLayer {
         self.ensure_tick();
     }
 
+    /// Activa el reloj mientras hay vuelos pendientes para avanzar la animación sin mantener
+    /// trabajo innecesario.
     fn ensure_tick(&self) {
         if self.state.borrow().tick.is_some() {
             return;
@@ -157,7 +166,7 @@ impl FlightLayer {
                 state.flights.retain(|f| t < f.start + f.duration);
                 !state.flights.is_empty()
             };
-            // The Trash button lights up for a moment with every landing.
+            // El botón de la papelera se ilumina un instante en cada aterrizaje.
             for target in hits {
                 if let Some(widget) = target.upgrade() {
                     widget.add_css_class("pc-trash-hit");

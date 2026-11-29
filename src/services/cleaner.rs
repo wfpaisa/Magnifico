@@ -16,15 +16,14 @@ use tracing::{debug, info, warn};
 use walkdir::WalkDir;
 
 const ALREADY_REMOVED_REASON: &str = "Already removed before cleanup reached it";
-/// Above this many files one cleanup does not use the trash: every moved
-/// file gets its own entry, and a trash with tens of thousands of entries
-/// stalls the desktop's trash service (and every app that talks to it).
+/// A partir de esta cantidad de archivos una limpieza no usa la papelera: cada archivo
+/// movido genera su propia entrada, y una papelera con decenas de miles de entradas
+/// bloquea el servicio de papelera del escritorio (y toda aplicación que hable con él).
 pub const TRASH_MAX_FILES: usize = 5_000;
 
-/// Files that go to the trash one by one: those outside every folder taken
-/// whole, which goes as a single entry. Above `TRASH_MAX_FILES` a cleanup
-/// that asked for the trash deletes permanently; dialogs use this same count
-/// so what they promise is what happens.
+/// Cuenta archivos individuales y carpetas completas como entradas únicas para que el diálogo
+/// refleje el límite TRASH_MAX_FILES, por encima del cual el método pasa a eliminación
+/// permanente.
 pub fn trash_entries(scan: &ScanResult) -> usize {
     let whole: HashSet<&Path> = scan.whole_dirs.iter().map(PathBuf::as_path).collect();
     scan.files
@@ -33,7 +32,7 @@ pub fn trash_entries(scan: &ScanResult) -> usize {
         .count()
 }
 
-/// The same identity GIO reports as `id::file` for a local file.
+/// Obtiene la identidad del archivo para comprobar que sigue siendo el objetivo revisado.
 pub fn file_id(metadata: &fs::Metadata) -> String {
     format!("l{}:{}", metadata.dev(), metadata.ino())
 }
@@ -45,12 +44,14 @@ pub struct CleanOptions {
     pub max_files_per_operation: usize,
     pub max_size_per_operation: u64,
     pub removal_method: RemovalMethod,
-    /// Overwrite browser profile data (cookies, history, sessions) before
-    /// deleting it, whatever `removal_method` says.
+    /// Sobrescribe los datos de perfil de navegador (cookies, historial, sesiones) antes
+    /// de borrarlos, sea cual diga `removal_method`.
     pub secure_browser_data: bool,
 }
 
 impl Default for CleanOptions {
+    /// Construye los valores iniciales de este tipo para disponer de una configuración de
+    /// referencia en la ejecución de limpieza.
     fn default() -> Self {
         Self {
             max_files_per_operation: usize::MAX,
@@ -61,15 +62,15 @@ impl Default for CleanOptions {
     }
 }
 
-/// Live counters a UI can poll while a cleanup runs.
+/// Contadores vivos que la interfaz puede consultar mientras se ejecuta una limpieza.
 #[derive(Debug, Default)]
 pub struct CleanProgress {
-    /// Bytes successfully removed so far.
+    /// Bytes retirados correctamente hasta el momento.
     pub bytes_done: AtomicU64,
     pub files_done: AtomicUsize,
 }
 
-/// What happened to one file.
+/// Qué ocurrió con un archivo.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum FileOutcome {
     Deleted,
@@ -77,12 +78,12 @@ enum FileOutcome {
     Trashed(Option<String>),
 }
 
-/// Per-cleanup facts computed once, not per file.
+/// Datos por limpieza calculados una sola vez, no por archivo.
 struct CleanContext {
     open_files: HashSet<(u64, u64)>,
     trash_root: Option<PathBuf>,
     browser_profile_roots: Vec<PathBuf>,
-    /// The trash was asked for, but this cleanup has too many files for it.
+    /// Se pidió la papelera, pero esta limpieza tiene demasiados archivos para ella.
     too_many_for_trash: bool,
 }
 
@@ -94,21 +95,26 @@ pub struct Cleaner {
 }
 
 impl Cleaner {
+    /// Inicializa el estado y las dependencias de este componente para gestionar la ejecución
+    /// de limpieza.
     pub fn new() -> Self {
         Self::with_options(CleanOptions::default())
     }
 
+    /// Crea el limpiador con las opciones indicadas para aplicar la política de eliminación
+    /// elegida.
     pub fn with_options(options: CleanOptions) -> Self {
         Self::with_options_and_cancellation(options, Arc::new(AtomicBool::new(false)))
     }
 
+    /// Comparte las opciones y la cancelación para poder detener una limpieza en curso.
     pub fn with_options_and_cancellation(
         options: CleanOptions,
         cancelled: Arc<AtomicBool>,
     ) -> Self {
-        // Directory symlinks are deliberately never traversed. Keeping this
-        // field false also protects users with an older config that enabled
-        // the removed unsafe option.
+        // Los enlaces simbólicos a directorios nunca se recorren deliberadamente. Mantener
+        // este campo en falso también protege a usuarios con una configuración antigua que
+        // activaba la opción insegura ya retirada.
         let security = SecurityAuditor::new();
 
         Self {
@@ -119,11 +125,14 @@ impl Cleaner {
         }
     }
 
+    /// Conecta el receptor de progreso para informar de los elementos retirados durante la
+    /// limpieza.
     pub fn with_progress(mut self, progress: Arc<CleanProgress>) -> Self {
         self.progress = Some(progress);
         self
     }
 
+    /// Emite el avance confirmado para que la interfaz refleje el trabajo realmente completado.
     fn report(&self, size: u64) {
         if let Some(progress) = &self.progress {
             progress.bytes_done.fetch_add(size, Ordering::Relaxed);
@@ -131,15 +140,19 @@ impl Cleaner {
         }
     }
 
+    /// Activa la señal compartida para solicitar que la limpieza se detenga.
     #[cfg(test)]
     pub fn cancel(&self) {
         self.cancelled.store(true, Ordering::Relaxed);
     }
 
+    /// Consulta la señal para detener la limpieza cuando se solicita cancelarla.
     fn is_cancelled(&self) -> bool {
         self.cancelled.load(Ordering::Relaxed)
     }
 
+    /// Comprueba las condiciones y los límites antes de permitir que la limpieza modifique
+    /// archivos.
     pub fn validate_operation(&self, scan_result: &ScanResult) -> Result<(), String> {
         if scan_result.file_count > self.options.max_files_per_operation {
             return Err(crate::i18n::tr_args(
@@ -173,6 +186,7 @@ impl Cleaner {
         Ok(())
     }
 
+    /// Simula la selección de limpieza para revisar sus efectos sin eliminar archivos.
     #[cfg(test)]
     pub fn dry_run(&self, scan_result: &ScanResult) -> CleanResult {
         let mut result = CleanResult::new();
@@ -217,10 +231,8 @@ impl Cleaner {
         result
     }
 
-    /// Build the (browser, base-path) lookup table once. Each entry's path
-    /// comes from `cache_dir()`/`home_dir()` which both perform syscalls,
-    /// so this is intentionally computed once per cleanup rather than per
-    /// file.
+    /// Precalcula las rutas base de navegadores una vez por limpieza para evitar llamadas al
+    /// sistema por cada archivo.
     fn browser_path_table() -> Vec<(BrowserType, PathBuf)> {
         let mut paths = Vec::new();
         for browser in BrowserType::all() {
@@ -235,8 +247,8 @@ impl Cleaner {
         paths
     }
 
-    /// Check if a path belongs to a browser directory using a precomputed
-    /// (browser, base-path) lookup table.
+    /// Identifica el navegador asociado a una ruta para comprobar si sus datos pueden
+    /// limpiarse.
     fn browser_for_path(table: &[(BrowserType, PathBuf)], path: &Path) -> Option<BrowserType> {
         table
             .iter()
@@ -244,6 +256,8 @@ impl Cleaner {
             .map(|(browser, _)| *browser)
     }
 
+    /// Ejecuta la limpieza del resultado revisado con comprobaciones de seguridad, cancelación
+    /// y registro de fallos.
     pub fn clean(&self, scan_result: &ScanResult) -> CleanResult {
         let mut result = CleanResult::new();
 
@@ -271,10 +285,10 @@ impl Cleaner {
             scan_result.formatted_size()
         );
 
-        // Precompute browser detection state once instead of rescanning /proc
-        // and rebuilding base paths for every file. Without this, a cleanup of
-        // N files runs N * 9 directory walks of /proc, which freezes the UI
-        // for large scan results.
+        // Precalcula el estado de detección de navegadores una vez en lugar de reescanear
+        // /proc y reconstruir las rutas base para cada archivo. Sin esto, una limpieza de
+        // N archivos ejecuta N * 9 recorridos de directorios de /proc, lo que congela la
+        // interfaz en resultados de análisis grandes.
         let browser_table = Self::browser_path_table();
         let running_browsers: HashSet<BrowserType> = BrowserType::running_browsers();
         let mut context = CleanContext {
@@ -287,9 +301,9 @@ impl Cleaner {
             too_many_for_trash: false,
         };
 
-        // Decide from the scan alone, the same count the confirmation dialog
-        // shows, so a folder that cannot go as a whole never turns a cleanup
-        // the user was told goes to the trash into a permanent one.
+        // Decide solo con el análisis, el mismo recuento que muestra el diálogo de
+        // confirmación, para que una carpeta que no puede ir como unidad jamás convierta
+        // en permanente una limpieza que al usuario le dijeron que iba a la papelera.
         let entries = trash_entries(scan_result);
         context.too_many_for_trash =
             self.options.removal_method == RemovalMethod::Trash && entries > TRASH_MAX_FILES;
@@ -310,7 +324,8 @@ impl Cleaner {
                 warn!("Cleanup cancelled by user");
                 break;
             }
-            // Re-check if the browser is running to prevent SQLite corruption (TOCTOU mitigation)
+            // Vuelve a comprobar si el navegador está en ejecución para evitar corrupción de
+            // SQLite (mitigación de TOCTOU)
             if let Some(browser) = Self::browser_for_path(&browser_table, &file.path) {
                 if running_browsers.contains(&browser) {
                     result.add_skipped(
@@ -405,13 +420,9 @@ impl Cleaner {
         result
     }
 
-    /// Remove each folder the scan took completely as one unit: one move to
-    /// the trash or one recursive delete, instead of one per file. A folder
-    /// is only taken whole when, right now, it is a real folder we own,
-    /// passes the security audit, holds no file a program has open, no
-    /// socket or device, nothing owned by someone else, and no browser
-    /// data. Anything else falls back to the file-by-file path. Returns
-    /// the scanned paths already handled.
+    /// Retira carpetas completas solo si siguen siendo propias, auditadas y libres de datos de
+    /// navegador, archivos abiertos o entradas especiales; en otro caso procesa archivos
+    /// individuales y devuelve las rutas ya atendidas.
     fn clean_whole_dirs(
         &self,
         scan_result: &ScanResult,
@@ -424,7 +435,7 @@ impl Cleaner {
             return handled;
         }
 
-        // Outermost folders only: a nested one goes with its parent.
+        // Solo las carpetas más externas: una anidada se va con su padre.
         let mut roots: Vec<&PathBuf> = scan_result.whole_dirs.iter().collect();
         roots.sort_by_key(|dir| dir.components().count());
         let mut units: HashSet<&Path> = HashSet::new();
@@ -470,15 +481,15 @@ impl Cleaner {
                     .map_err(|e| e.message().to_string()),
                 _ => self.remove_tree(root).map_err(|e| e.to_string()),
             };
-            // The recursive delete reports its progress as it goes; a move
-            // to the trash is one step, counted here.
+            // El borrado recursivo informa de su progreso a medida que avanza; un movimiento
+            // a la papelera es un solo paso, contabilizado aquí.
             let report = method == RemovalMethod::Trash;
             if let Err(error) = removed {
                 warn!(
                     "Could not remove {} as a whole ({error}); going file by file",
                     root.display()
                 );
-                // A failed recursive delete may have removed part of it.
+                // Un borrado recursivo fallido puede haber retirado parte de él.
                 for entry in files.iter().chain(dirs.iter()) {
                     if fs::symlink_metadata(&entry.path)
                         .is_err_and(|e| e.kind() == ErrorKind::NotFound)
@@ -515,8 +526,8 @@ impl Cleaner {
         handled
     }
 
-    /// Delete a folder tree, contents first, reporting each file to the
-    /// progress counters so the screen keeps moving on a large folder.
+    /// Retira un árbol autorizado y registra sus resultados para mantener un recuento fiel de
+    /// la limpieza.
     fn remove_tree(&self, root: &Path) -> std::io::Result<()> {
         for entry in WalkDir::new(root).follow_links(false).contents_first(true) {
             if self.is_cancelled() {
@@ -534,6 +545,7 @@ impl Cleaner {
         Ok(())
     }
 
+    /// Registra las rutas y tamaños eliminados para descontarlos del inventario y del progreso.
     fn mark_removed(&self, entry: &FileEntry, result: &mut CleanResult, report: bool) {
         if entry.is_directory {
             result.add_deleted_directory(entry.path.clone());
@@ -545,7 +557,8 @@ impl Cleaner {
         }
     }
 
-    /// The folder's metadata when it can be removed as one unit right now.
+    /// Comprueba que una carpeta puede eliminarse completa antes de evitar el recorrido archivo
+    /// por archivo.
     fn whole_dir_ready(&self, root: &Path, context: &CleanContext) -> Option<fs::Metadata> {
         if !self.security.audit_for_deletion(root).is_safe {
             return None;
@@ -556,7 +569,7 @@ impl Cleaner {
         }
         for entry in WalkDir::new(root).follow_links(false) {
             let entry = entry.ok()?;
-            // Not following links, this is the entry itself.
+            // Sin seguir enlaces, esta es la propia entrada.
             let meta = entry.metadata().ok()?;
             let file_type = meta.file_type();
             if !(file_type.is_file() || file_type.is_dir() || file_type.is_symlink())
@@ -574,9 +587,8 @@ impl Cleaner {
         Some(metadata)
     }
 
-    /// A scanned entry can disappear before cleanup reaches it, for example
-    /// when a running application prunes its own cache. That is not a
-    /// failure, so it is reported separately from real errors.
+    /// Verifica que el objetivo sigue existiendo para distinguir los elementos ya retirados de
+    /// los errores reales.
     fn ensure_present(path: &Path) -> Result<(), CleanError> {
         match fs::symlink_metadata(path) {
             Err(error) if error.kind() == ErrorKind::NotFound => {
@@ -586,6 +598,8 @@ impl Cleaner {
         }
     }
 
+    /// Clasifica un error de eliminación para registrar correctamente fallos y objetivos
+    /// desaparecidos.
     fn removal_error(path: &Path, error: std::io::Error) -> CleanError {
         match error.kind() {
             ErrorKind::NotFound => CleanError::AlreadyRemoved(path.to_path_buf()),
@@ -594,9 +608,8 @@ impl Cleaner {
         }
     }
 
-    /// Pick how one file is removed. Files already in the trash are never
-    /// moved back into it, and browser profile data is overwritten when the
-    /// user asked for that, whatever the global method.
+    /// Selecciona el método de borrado adecuado; evita enviar la papelera a sí misma y respeta
+    /// la protección de datos privados.
     fn method_for(&self, path: &Path, context: &CleanContext) -> RemovalMethod {
         let in_trash = context
             .trash_root
@@ -617,6 +630,8 @@ impl Cleaner {
         }
     }
 
+    /// Revalida y elimina un archivo con el método elegido para aplicar la política de
+    /// seguridad de la limpieza.
     fn delete_file(
         &self,
         path: &Path,
@@ -637,7 +652,7 @@ impl Cleaner {
         }
 
         let metadata = self.security.verify_before_deletion(path).map_err(|e| {
-            // The entry may have vanished after the presence check above.
+            // La entrada puede haber desaparecido tras la comprobación de presencia anterior.
             Self::ensure_present(path)
                 .err()
                 .unwrap_or_else(|| CleanError::SecurityViolation(e.to_string()))
@@ -673,7 +688,7 @@ impl Cleaner {
             }
             RemovalMethod::Secure => {
                 if !metadata.file_type().is_file() {
-                    // Sockets, FIFOs and the like hold no data to overwrite.
+                    // Sockets, FIFO y similares no contienen datos que sobrescribir.
                     fs::remove_file(path).map_err(|e| Self::removal_error(path, e))?;
                     FileOutcome::Deleted
                 } else {
@@ -689,6 +704,8 @@ impl Cleaner {
         Ok((actual_size, outcome))
     }
 
+    /// Revalida y elimina un directorio para completar la limpieza sin ignorar sus
+    /// restricciones.
     fn delete_directory(&self, path: &Path) -> Result<(), CleanError> {
         Self::ensure_present(path)?;
 
@@ -704,7 +721,7 @@ impl Cleaner {
         }
 
         self.security.verify_before_deletion(path).map_err(|e| {
-            // The entry may have vanished after the presence check above.
+            // La entrada puede haber desaparecido tras la comprobación de presencia anterior.
             Self::ensure_present(path)
                 .err()
                 .unwrap_or_else(|| CleanError::SecurityViolation(e.to_string()))
@@ -726,6 +743,8 @@ impl Cleaner {
 }
 
 impl Default for Cleaner {
+    /// Construye los valores iniciales de este tipo para disponer de una configuración de
+    /// referencia en la ejecución de limpieza.
     fn default() -> Self {
         Self::new()
     }
@@ -735,6 +754,8 @@ impl Default for Cleaner {
 mod tests {
     use super::*;
 
+    /// Verifica que el recuento de papelera no duplica archivos incluidos en carpetas
+    /// completas.
     #[test]
     fn trash_count_skips_files_inside_whole_folders() {
         let mut scan = ScanResult::new();
@@ -753,11 +774,11 @@ mod tests {
             false,
         ));
         assert_eq!(trash_entries(&scan), TRASH_MAX_FILES + 11);
-        // The folder goes to the trash as one entry; only the loose file counts.
+        // La carpeta va a la papelera como una sola entrada; solo cuenta el archivo suelto.
         scan.whole_dirs
             .push(PathBuf::from("/home/u/p/target/debug"));
         assert_eq!(trash_entries(&scan), 1);
-        // A folder only shares a name prefix: its files still count.
+        // Una carpeta que solo comparte prefijo de nombre: sus archivos siguen contando.
         scan.whole_dirs = vec![PathBuf::from("/home/u/p/target/deb")];
         assert_eq!(trash_entries(&scan), TRASH_MAX_FILES + 11);
     }
@@ -765,6 +786,8 @@ mod tests {
     use std::io::Write;
     use tempfile::TempDir;
 
+    /// Prepara archivos de ejemplo en un directorio temporal para probar la limpieza de forma
+    /// aislada.
     fn setup_test_dir() -> TempDir {
         let dir = TempDir::new().unwrap();
 
@@ -786,6 +809,7 @@ mod tests {
         dir
     }
 
+    /// Verifica que el progreso suma solo los bytes retirados correctamente.
     #[test]
     fn progress_counts_only_successfully_removed_bytes() {
         let dir = setup_test_dir();
@@ -807,6 +831,7 @@ mod tests {
         assert_eq!(progress.files_done.load(Ordering::Relaxed), 1);
     }
 
+    /// Verifica que la simulación no elimina archivos.
     #[test]
     fn test_dry_run_no_deletion() {
         let dir = setup_test_dir();
@@ -822,6 +847,7 @@ mod tests {
         assert_eq!(result.files_deleted_count(), 1);
     }
 
+    /// Verifica que el modo seguro sobrescribe los archivos antes de retirarlos.
     #[test]
     fn secure_mode_overwrites_files() {
         let dir = setup_test_dir();
@@ -839,6 +865,7 @@ mod tests {
         assert_eq!(result.files_overwritten, 1);
     }
 
+    /// Verifica que los archivos abiertos por otros procesos se conservan.
     #[test]
     fn files_open_in_another_program_are_kept() {
         let dir = setup_test_dir();
@@ -860,6 +887,8 @@ mod tests {
         assert_eq!(result.skipped.len(), 1);
     }
 
+    /// Verifica que el método evita enviar la papelera a sí misma y protege los datos del
+    /// navegador.
     #[test]
     fn removal_method_never_trashes_the_trash_and_secures_browser_data() {
         let trash = PathBuf::from("/home/u/.local/share/Trash");
@@ -911,6 +940,7 @@ mod tests {
         );
     }
 
+    /// Verifica que la limpieza retira los archivos seleccionados.
     #[test]
     fn test_clean_deletes_files() {
         let dir = setup_test_dir();
@@ -925,6 +955,7 @@ mod tests {
         assert!(!file.exists());
     }
 
+    /// Verifica que la limpieza responde a la cancelación.
     #[test]
     fn test_cancellation() {
         let cleaner = Cleaner::new();
@@ -936,6 +967,8 @@ mod tests {
         assert!(result.cancelled);
     }
 
+    /// Verifica que los archivos desaparecidos después del análisis se omiten sin registrarlos
+    /// como fallos.
     #[test]
     fn files_removed_after_the_scan_are_skipped_not_failed() {
         let dir = setup_test_dir();
@@ -964,6 +997,8 @@ mod tests {
         assert_eq!(result.skipped[0].1, ALREADY_REMOVED_REASON);
     }
 
+    /// Verifica que los directorios desaparecidos después del análisis se omiten sin
+    /// registrarlos como fallos.
     #[test]
     fn directories_removed_after_the_scan_are_skipped_not_failed() {
         let dir = setup_test_dir();
@@ -987,6 +1022,7 @@ mod tests {
         );
     }
 
+    /// Verifica que superar el límite de archivos bloquea la limpieza.
     #[test]
     fn cleanup_is_blocked_when_file_limit_is_exceeded() {
         let dir = setup_test_dir();
@@ -1014,7 +1050,8 @@ mod tests {
         assert!(dir.path().join("test1.txt").exists());
     }
 
-    /// A folder holding many files, scanned the way a cache rule scans it.
+    /// Construye un resultado con una carpeta completa para comprobar su eliminación como
+    /// unidad.
     fn whole_folder(dir: &TempDir) -> (PathBuf, ScanResult) {
         let root = dir.path().join("store");
         for n in 0..50 {
@@ -1026,6 +1063,7 @@ mod tests {
         (root, scan)
     }
 
+    /// Verifica que una carpeta completa se procesa como una unidad.
     #[test]
     fn a_whole_folder_goes_in_one_operation() {
         let dir = TempDir::new().unwrap();
@@ -1039,6 +1077,8 @@ mod tests {
         assert!(result.failed.is_empty() && result.skipped.is_empty());
     }
 
+    /// Verifica que una carpeta con archivos abiertos se procesa por archivo en lugar de
+    /// retirarse completa.
     #[test]
     fn a_folder_with_an_open_file_falls_back_to_file_by_file() {
         let dir = TempDir::new().unwrap();
@@ -1058,6 +1098,7 @@ mod tests {
         assert_eq!(result.skipped.len(), 3, "{:?}", result.skipped);
     }
 
+    /// Verifica que un análisis filtrado no marca carpetas como completamente seleccionadas.
     #[test]
     fn filtered_scans_are_never_whole() {
         let dir = TempDir::new().unwrap();
@@ -1065,10 +1106,10 @@ mod tests {
         let scanner = crate::services::Scanner::new();
         let filtered = scanner.scan_directory_with_options(&root, true, Some("f1*"), 0);
         assert!(filtered.whole_dirs.is_empty());
-        // Custom "files only" rules keep the folder structure.
+        // Las reglas personalizadas de «solo archivos» conservan la estructura de carpetas.
         let files_only = scanner.scan_directory_with_options(&root, false, None, 0);
         assert!(files_only.whole_dirs.is_empty());
-        // Cache rules empty the folder by its direct subfolders.
+        // Las reglas de caché vacían la carpeta por sus subcarpetas directas.
         let cache = scanner.scan_directory(&root, false);
         assert_eq!(cache.whole_dirs.len(), 5);
     }

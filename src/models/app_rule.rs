@@ -7,13 +7,13 @@ pub struct AppRule {
     pub id: Uuid,
     pub name: String,
     pub description: String,
-    /// Path to clean (can contain ~ for home directory)
+    /// Ruta a limpiar (puede contener ~ para la carpeta personal)
     pub path: PathBuf,
     pub enabled: bool,
     pub builtin: bool,
 }
 
-/// Path prefixes of the built-in rules that belong to programming tools.
+/// Prefijos de ruta de las reglas incorporadas que pertenecen a herramientas de programación.
 const DEVELOPER_TOOL_PATHS: &[&str] = &[
     "~/.npm/",
     "~/.cache/yarn",
@@ -39,6 +39,8 @@ const DEVELOPER_TOOL_PATHS: &[&str] = &[
 ];
 
 impl AppRule {
+    /// Inicializa el estado y las dependencias de este componente para gestionar las reglas de
+    /// aplicaciones.
     pub fn new(
         name: impl Into<String>,
         description: impl Into<String>,
@@ -54,6 +56,8 @@ impl AppRule {
         }
     }
 
+    /// Construye una regla incorporada con su identidad estable para reconocerla al cargar o
+    /// actualizar la configuración.
     pub fn builtin(
         name: impl Into<String>,
         description: impl Into<String>,
@@ -64,6 +68,7 @@ impl AppRule {
         rule
     }
 
+    /// Expande la ruta configurada para localizar los datos reales del usuario.
     pub fn expanded_path(&self) -> Option<PathBuf> {
         let path_str = self.path.to_string_lossy();
         if path_str.starts_with("~/") {
@@ -75,8 +80,8 @@ impl AppRule {
         }
     }
 
-    /// True for package-manager and build caches of programming tools. The
-    /// dashboard shows these apart from ordinary app caches.
+    /// Distingue las cachés de herramientas de desarrollo para aplicar su clasificación y
+    /// política de revisión.
     pub fn is_developer_tool(&self) -> bool {
         let path = self.path.to_string_lossy();
         DEVELOPER_TOOL_PATHS
@@ -84,6 +89,7 @@ impl AppRule {
             .any(|prefix| path.starts_with(prefix))
     }
 
+    /// Construye las reglas iniciales para ofrecer objetivos de limpieza conocidos.
     pub fn defaults() -> Vec<Self> {
         vec![
             Self::builtin(
@@ -282,6 +288,8 @@ impl AppRule {
 mod tests {
     use super::*;
 
+    /// Verifica que las cachés de desarrollo se distinguen de las cachés generales de
+    /// aplicaciones.
     #[test]
     fn developer_tools_are_told_apart_from_app_caches() {
         let rules = AppRule::defaults();

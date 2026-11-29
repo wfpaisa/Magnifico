@@ -26,6 +26,7 @@ pub enum CleanPageKind {
     System,
 }
 impl CleanPageKind {
+    /// Proporciona el título visible para identificar este elemento en la interfaz.
     pub fn title(self) -> &'static str {
         match self {
             Self::AppCaches => "App Caches",
@@ -33,6 +34,8 @@ impl CleanPageKind {
             Self::System => "System",
         }
     }
+    /// Devuelve la posición estable de la categoría para mantener consistente su almacenamiento
+    /// compartido.
     pub fn index(self) -> usize {
         match self {
             Self::AppCaches => 0,
@@ -61,6 +64,8 @@ pub struct CleanItem {
     pub command: Option<CommandCleanup>,
 }
 impl CleanItem {
+    /// Obtiene los archivos del objetivo para construir el resultado de limpieza
+    /// correspondiente.
     fn files(key: &str, title: Option<String>, scan: ScanResult) -> Self {
         let info = explanation(key);
         Self {
@@ -81,16 +86,19 @@ impl CleanItem {
     }
 }
 
+/// Resuelve una ruta configurada para localizar los datos de la fuente de limpieza.
 fn expand(path: &Path) -> Vec<PathBuf> {
     glob::glob(&glob::Pattern::escape(&path.to_string_lossy()).replace("[*]", "*"))
         .map(|paths| paths.flatten().collect())
         .unwrap_or_default()
 }
+/// Enumera las entradas de una fuente para construir sus candidatos de limpieza.
 fn children(root: &Path) -> Vec<PathBuf> {
     std::fs::read_dir(root)
         .map(|entries| entries.flatten().map(|e| e.path()).collect())
         .unwrap_or_default()
 }
+/// Genera una clave estable para identificar una caché entre análisis y selecciones.
 fn cache_key(path: &Path) -> &'static str {
     match path
         .file_name()
@@ -120,8 +128,9 @@ fn cache_key(path: &Path) -> &'static str {
     }
 }
 
-// Claim the precise dev roots before the general cache walk, so rows never
-// overlap even when a custom rule names a child of another cache.
+// Reclama las raíces de desarrollo precisas antes del recorrido general de cachés, para que
+// las filas nunca se solapen aunque una regla personalizada nombre una hija de otra caché.
+/// Reúne las definiciones de cachés de desarrollo para compartir sus rutas y políticas.
 fn dev_definitions(home: &Path, cache: &Path) -> Vec<(String, String, Vec<PathBuf>)> {
     let mut rows = Vec::new();
     for rule in crate::models::AppRule::defaults()
@@ -200,6 +209,8 @@ fn dev_definitions(home: &Path, cache: &Path) -> Vec<(String, String, Vec<PathBu
     rows
 }
 
+/// Inventaría una categoría de limpieza y aplica su política para ofrecer candidatos
+/// revisables.
 pub fn scan(kind: CleanPageKind, storage: &Storage, cancel: Arc<AtomicBool>) -> Vec<CleanItem> {
     let Some(home) = dirs::home_dir() else {
         return Vec::new();
@@ -223,9 +234,9 @@ pub fn scan(kind: CleanPageKind, storage: &Storage, cancel: Arc<AtomicBool>) -> 
     let mut rows = Vec::new();
     let mut seen = HashSet::new();
     let mut add = |key: &str, title: Option<String>, mut result: ScanResult| {
-        // Deduplicate overlapping rules and roots by path and inode, preserving
-        // the scanner's safety exclusions and disabling whole-directory shortcuts
-        // if an earlier row owns part of the same tree.
+        // Duplica las reglas y raíces superpuestas por ruta e inodo, conservando las
+        // exclusiones de seguridad del analizador y desactivando los atajos de
+        // directorio completo si una fila anterior posee parte del mismo árbol.
         use std::os::unix::fs::MetadataExt;
         let mut left_out: Vec<PathBuf> = Vec::new();
         if key == "jetbrains" {
@@ -237,9 +248,9 @@ pub fn scan(kind: CleanPageKind, storage: &Storage, cancel: Arc<AtomicBool>) -> 
                 keep
             });
         }
-        // Hard links inside one row (a build folder links its outputs) count
-        // once but do not make the folder incomplete; a file an earlier row
-        // already owns does.
+        // Los enlaces duros dentro de una fila (una carpeta de compilación enlaza sus
+        // salidas) cuentan una vez pero no hacen la carpeta incompleta; un archivo que
+        // una fila anterior ya posee sí lo hace.
         let mut in_row = HashSet::new();
         result.files.retain(|f| {
             let Ok(meta) = std::fs::symlink_metadata(&f.path) else {
@@ -256,11 +267,11 @@ pub fn scan(kind: CleanPageKind, storage: &Storage, cancel: Arc<AtomicBool>) -> 
         seen.extend(in_row);
         result.total_size = result.files.iter().map(|f| f.size).sum();
         result.file_count = result.files.len();
-        // A folder still taken completely goes to the trash as one unit.
-        // One that lost a file to the filters above, or to an earlier row,
-        // goes file by file so nothing outside this row is removed.
-        // Look up ancestors in sets: comparing every pair took tens of
-        // seconds on caches with hundreds of thousands of files.
+        // Una carpeta aún tomada por completo va a la papelera como una unidad.
+        // Una que perdió un archivo por los filtros anteriores, o por una fila
+        // previa, va archivo por archivo para que nada fuera de esta fila se retire.
+        // Busca los ancestros en conjuntos: comparar cada par tardaba decenas de
+        // segundos en cachés con cientos de miles de archivos.
         let partial: HashSet<&Path> = left_out
             .iter()
             .flat_map(|path| path.ancestors().skip(1))
@@ -286,8 +297,8 @@ pub fn scan(kind: CleanPageKind, storage: &Storage, cancel: Arc<AtomicBool>) -> 
                 if cancel.load(Ordering::Relaxed) {
                     break;
                 }
-                // Two rules may name the same folder (Bun Cache and Bun
-                // Package Cache); scan it once.
+                // Dos reglas pueden nombrar la misma carpeta (Bun Cache y Bun
+                // Package Cache); analízala una vez.
                 let paths: Vec<_> = paths
                     .into_iter()
                     .filter(|p| scanned.insert(p.clone()))
@@ -336,8 +347,8 @@ pub fn scan(kind: CleanPageKind, storage: &Storage, cancel: Arc<AtomicBool>) -> 
             }
         }
         CleanPageKind::AppCaches => {
-            // Only browser cache rules are eligible: cookies, history, sessions
-            // and passwords never enter these regenerable-cache pages.
+            // Solo las reglas de caché de navegador son elegibles: cookies, historial,
+            // sesiones y contraseñas nunca entran en estas páginas de cachés regenerables.
             let browser_roots: Vec<_> = crate::models::BrowserType::all()
                 .iter()
                 .flat_map(|b| b.cache_roots())
@@ -387,7 +398,7 @@ pub fn scan(kind: CleanPageKind, storage: &Storage, cancel: Arc<AtomicBool>) -> 
             for app in children(&home.join(".var/app")) {
                 roots.push(app.join("cache"));
             }
-            // Downloaded models are listed one by one under AI Models.
+            // Los modelos descargados se listan uno a uno bajo Modelos de IA.
             let models: Vec<PathBuf> = super::big_items::find_ai_models(&home)
                 .into_iter()
                 .flat_map(|item| item.paths)
@@ -423,8 +434,8 @@ pub fn scan(kind: CleanPageKind, storage: &Storage, cancel: Arc<AtomicBool>) -> 
         }
         CleanPageKind::System => unreachable!(),
     }
-    // Known app/tool definitions own a single card even when several rules
-    // contribute caches (for example Code Cache, GPUCache and CachedData).
+    // Las definiciones conocidas de aplicaciones o herramientas poseen una única tarjeta
+    // aunque varias reglas aporten cachés (por ejemplo Code Cache, GPUCache y CachedData).
     let mut grouped: Vec<CleanItem> = Vec::new();
     for item in rows {
         if item.command.is_none()
@@ -451,6 +462,7 @@ pub fn scan(kind: CleanPageKind, storage: &Storage, cancel: Arc<AtomicBool>) -> 
     grouped
 }
 
+/// Obtiene el nombre legible de una caché para identificarla en la propuesta de limpieza.
 fn cache_title(path: &Path, key: &str) -> String {
     if !matches!(
         key,
@@ -482,6 +494,8 @@ fn cache_title(path: &Path, key: &str) -> String {
     tr_args("{app} Cache", &[("{app}", &name)])
 }
 
+/// Asigna la política de selección de la caché para distinguir objetivos seguros de los que
+/// requieren revisión.
 fn cache_policy(path: &Path, scan: &ScanResult) -> &'static str {
     let name = path
         .file_name()
@@ -558,6 +572,7 @@ fn cache_policy(path: &Path, scan: &ScanResult) -> &'static str {
         known
     }
 }
+/// Asocia aplicaciones con iconos para identificar visualmente sus cachés.
 fn app_icons(key: &str, title: Option<&str>, scan: &ScanResult) -> Vec<String> {
     let mut candidates = Vec::new();
     for file in scan.files.iter().take(16) {
@@ -602,6 +617,7 @@ fn app_icons(key: &str, title: Option<&str>, scan: &ScanResult) -> Vec<String> {
     candidates
 }
 
+/// Interpreta un nombre de versión para poder comparar instalaciones regenerables.
 fn version(name: &str) -> Option<Vec<u64>> {
     let parts: Vec<_> = name
         .split('.')
@@ -610,10 +626,12 @@ fn version(name: &str) -> Option<Vec<u64>> {
         .ok()?;
     (parts.len() >= 2).then_some(parts)
 }
+/// Detecta versiones antiguas de Claude conservando las actuales, recientes, activas o no
+/// identificables.
 fn old_claude_versions(home: &Path) -> Vec<PathBuf> {
     let root = home.join(".local/share/claude/versions");
-    // Keep the user's selected executable and every executable currently used
-    // by a process, even following an update or a downgrade.
+    // Conserva el ejecutable seleccionado del usuario y cada ejecutable en uso
+    // actualmente por un proceso, incluso tras una actualización o un cambio de versión.
     let Ok(current) = home.join(".local/bin/claude").canonicalize() else {
         return Vec::new();
     };
@@ -623,6 +641,7 @@ fn old_claude_versions(home: &Path) -> Vec<PathBuf> {
         .collect();
     old_versions_in(&root, &current, &running)
 }
+/// Revisa versiones de una carpeta y conserva las que no pueden descartarse con seguridad.
 fn old_versions_in(root: &Path, current: &Path, running: &HashSet<PathBuf>) -> Vec<PathBuf> {
     let versions: Vec<_> = children(root)
         .into_iter()
@@ -646,6 +665,7 @@ fn old_versions_in(root: &Path, current: &Path, running: &HashSet<PathBuf>) -> V
         .collect()
 }
 
+/// Ejecuta la consulta externa y recoge su salida para interpretar el inventario del sistema.
 fn output(program: &str, args: &[&str]) -> Option<String> {
     let executable = executable(program)?;
     let out = Command::new(executable)
@@ -657,12 +677,15 @@ fn output(program: &str, args: &[&str]) -> Option<String> {
         .success()
         .then(|| String::from_utf8_lossy(&out.stdout).into_owned())
 }
+/// Comprueba la disponibilidad del ejecutable antes de ofrecer una limpieza mediante comandos.
 fn executable(name: &str) -> Option<PathBuf> {
     ["/usr/bin", "/usr/sbin", "/bin", "/sbin"]
         .iter()
         .map(|root| Path::new(root).join(name))
         .find(|p| p.is_file())
 }
+/// Construye un candidato a partir de una medición para presentar tamaño y política de
+/// limpieza.
 fn measured(
     paths: &[PathBuf],
     cancel: &AtomicBool,
@@ -692,6 +715,8 @@ fn measured(
     }
     bytes
 }
+/// Construye un objetivo respaldado por una orden para integrar limpiezas gestionadas por
+/// herramientas externas.
 fn command_item(
     key: &str,
     title: String,
@@ -711,6 +736,8 @@ fn command_item(
     });
     item
 }
+/// Reúne las limpiezas del sistema disponibles para presentar acciones compatibles con el
+/// equipo.
 fn scan_system(days: u32, cancel: &AtomicBool) -> Vec<CleanItem> {
     let mut rows = Vec::new();
     for (program, paths, args) in [
@@ -866,8 +893,8 @@ fn scan_system(days: u32, cancel: &AtomicBool) -> Vec<CleanItem> {
     }
     rows
 }
-/// Folders in `~/.var/app` whose app is in no Flatpak installation. This is
-/// the same "unowned" data that `flatpak uninstall --delete-data` removes.
+/// Busca datos Flatpak sin aplicación instalada para ofrecer su revisión sin mezclar datos en
+/// uso.
 fn unowned_flatpak_data(var_app: &Path, installed: &HashSet<String>) -> Vec<PathBuf> {
     let mut paths: Vec<_> = children(var_app)
         .into_iter()
@@ -881,12 +908,13 @@ fn unowned_flatpak_data(var_app: &Path, installed: &HashSet<String>) -> Vec<Path
     paths.sort();
     paths
 }
+/// Convierte una carpeta Flatpak huérfana en un elemento revisable del plan.
 fn flatpak_data_item(cancel: &AtomicBool) -> Option<CleanItem> {
     if cancel.load(Ordering::Relaxed) {
         return None;
     }
     let home = dirs::home_dir()?;
-    // Without a reliable app list, nothing can be called unowned.
+    // Sin una lista fiable de aplicaciones, nada puede considerarse huérfano.
     let installed: HashSet<String> =
         output("flatpak", &["list", "--app", "--columns=application"])?
             .lines()
@@ -912,11 +940,14 @@ fn flatpak_data_item(cancel: &AtomicBool) -> Option<CleanItem> {
         false,
     ))
 }
+/// Consulta datos recuperables de Docker para ofrecer una acción de limpieza gestionada por su
+/// herramienta.
 fn docker_item(cancel: &AtomicBool) -> Option<CleanItem> {
     if cancel.load(Ordering::Relaxed) {
         return None;
     }
-    // Ask the daemon read-only; never scan /var/lib/docker as removable files.
+    // Consulta al demonio en modo lectura; nunca analizar /var/lib/docker como archivos
+    // eliminables.
     let text = output(
         "docker",
         &["system", "df", "--format", "{{.Type}}\t{{.Reclaimable}}"],
@@ -952,6 +983,7 @@ fn docker_item(cancel: &AtomicBool) -> Option<CleanItem> {
         false,
     ))
 }
+/// Interpreta una cantidad de almacenamiento para convertirla a bytes contabilizables.
 fn parse_size(value: &str) -> Option<u64> {
     let split = value.find(|c: char| !c.is_ascii_digit() && c != '.')?;
     let number: f64 = value[..split].parse().ok()?;
@@ -966,8 +998,8 @@ fn parse_size(value: &str) -> Option<u64> {
     Some((number * factor) as u64)
 }
 
-/// Recheck protected CLI versions immediately before passing files to Cleaner.
-/// A command symlink can change while the confirmation dialog is open.
+/// Comprueba de nuevo las versiones antes de retirarlas para conservar las que hayan pasado a
+/// estar en uso.
 pub fn revalidate_versions(scan: &mut ScanResult) {
     let Some(home) = dirs::home_dir() else {
         return;
@@ -983,9 +1015,12 @@ pub fn revalidate_versions(scan: &mut ScanResult) {
     scan.file_count = scan.files.len();
 }
 
+/// Ejecuta la acción de limpieza del objetivo y devuelve su resultado para actualizar el
+/// inventario.
 pub fn run_command(cleanup: &CommandCleanup) -> Result<String, String> {
-    // The package plan is rebuilt at execution time so an update or reboot
-    // between Scan and Clean cannot remove the running/newest kernel.
+    // El plan de paquetes se reconstruye en el momento de la ejecución para que una
+    // actualización o reinicio entre Analizar y Limpiar no pueda retirar el núcleo
+    // en ejecución o el más nuevo.
     if cleanup.program == "journalctl" {
         let days = cleanup
             .args
@@ -1040,6 +1075,7 @@ pub fn run_command(cleanup: &CommandCleanup) -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// Verifica que solo se ofrecen datos Flatpak de aplicaciones no instaladas.
     #[test]
     fn flatpak_data_lists_only_folders_of_apps_not_installed() {
         let tmp = tempfile::tempdir().unwrap();
@@ -1058,6 +1094,8 @@ mod tests {
             vec![tmp.path().join("org.example.Gone")]
         );
     }
+    /// Verifica que la revisión de versiones conserva la actual, la más reciente, las activas y
+    /// las desconocidas.
     #[test]
     fn old_versions_keep_current_newest_running_and_unknown_entries() {
         let tmp = tempfile::tempdir().unwrap();
@@ -1072,6 +1110,7 @@ mod tests {
         );
         assert_eq!(old, vec![tmp.path().join("2.1.9")]);
     }
+    /// Verifica que las cachés reciben sus nombres y las políticas previstas para IA y AUR.
     #[test]
     fn cache_names_and_ai_aur_policies() {
         let empty = ScanResult::new();
@@ -1108,6 +1147,7 @@ mod tests {
             "Codex Cache"
         );
     }
+    /// Verifica que los tamaños decimales de Docker se convierten correctamente a bytes.
     #[test]
     fn parses_docker_decimal_sizes() {
         assert_eq!(parse_size("1.25GB"), Some(1_250_000_000));
@@ -1118,10 +1158,11 @@ mod tests {
 #[cfg(test)]
 mod inventory_tests {
     use super::*;
+    /// Verifica que el inventario de Linux evita solapamientos y conserva los datos privados.
     #[test]
     fn linux_inventory_is_disjoint_and_preserves_private_data() {
-        // Isolate HOME in a subprocess: dirs and the security auditor read it,
-        // and changing process-wide environment would race the other tests.
+        // Aísla HOME en un subproceso: dirs y el auditor de seguridad lo leen, y cambiar
+        // el entorno de todo el proceso haría carreras con las demás pruebas.
         if std::env::var_os("MAGNIFICO_SCAN_FIXTURE").is_none() {
             let home = tempfile::tempdir().unwrap();
             let out = Command::new(std::env::current_exe().unwrap())

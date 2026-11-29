@@ -12,6 +12,8 @@ pub struct AboutPage {
     logs: Rc<RefCell<Vec<String>>>,
 }
 impl AboutPage {
+    /// Inicializa el estado y las dependencias de este componente para gestionar la información
+    /// de la aplicación.
     pub fn new() -> Self {
         let widget = gtk4::ScrolledWindow::builder()
             .hscrollbar_policy(gtk4::PolicyType::Never)
@@ -85,11 +87,13 @@ impl AboutPage {
         page.render();
         page
     }
+    /// Resuelve el archivo del historial de limpieza para conservar los informes entre sesiones.
     fn path() -> std::path::PathBuf {
         dirs::data_local_dir()
             .unwrap_or_default()
             .join("magnifico/cleanup-history.json")
     }
+    /// Guarda un informe de limpieza en el historial para permitir consultarlo en sesiones posteriores.
     pub fn record(&self, text: String) {
         {
             let mut logs = self.logs.borrow_mut();
@@ -127,6 +131,7 @@ impl AboutPage {
         }
         self.render();
     }
+    /// Añade el informe más reciente a la vista para actualizar el historial sin reconstruirlo completo.
     pub fn append_latest(&self, text: &str) {
         let latest = if self.logs.borrow().is_empty() {
             String::new()
@@ -136,6 +141,8 @@ impl AboutPage {
         self.record(format!("{latest}\n\n{text}"));
     }
 
+    /// Reconstruye la presentación a partir del estado actual para reflejar los datos
+    /// disponibles.
     fn render(&self) {
         while let Some(child) = self.history.first_child() {
             self.history.remove(&child);

@@ -1,6 +1,6 @@
 // Adapted from Purge ExplanationDatabase.swift and Resources/explanations.json.
 // MIT, © 2026 Jithin Sabu — https://github.com/jithin-sabu/purge-app.
-// See THIRD_PARTY_LICENSES.md. Linux-only entries and policies are added below.
+// See THIRD_PARTY_LICENSES.md. Las entradas y políticas exclusivas de Linux se añaden más abajo.
 use super::Safety;
 
 pub struct Explanation {
@@ -65,6 +65,8 @@ pub const EXPLANATIONS: &[Explanation] = &[
 
  ];
 
+/// Asocia cada caché con una explicación de su uso y consecuencias de borrado para permitir una
+/// selección informada.
 pub fn explanation(key: &str) -> &'static Explanation {
     EXPLANATIONS
         .iter()
@@ -86,6 +88,7 @@ pub fn explanation(key: &str) -> &'static Explanation {
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// Verifica que las cachés desconocidas y las compilaciones del usuario requieren revisión.
     #[test]
     fn unknown_and_user_build_caches_require_review() {
         assert_eq!(explanation("unrecognised-app").safety, Safety::ReviewFirst);

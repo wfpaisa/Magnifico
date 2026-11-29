@@ -3,6 +3,8 @@
 use crate::i18n::{format_count, tr, tr_args};
 use gtk4::prelude::*;
 
+/// Construye una cabecera con título y descripción para mantener consistentes las páginas de
+/// revisión.
 pub fn page_header(title: &str, subtitle: &gtk4::Label, actions: &gtk4::Box) -> gtk4::Box {
     let header = gtk4::Box::new(gtk4::Orientation::Horizontal, 16);
     header.add_css_class("pc-page-header");
@@ -25,6 +27,7 @@ pub fn page_header(title: &str, subtitle: &gtk4::Label, actions: &gtk4::Box) -> 
     header
 }
 
+/// Crea un selector de filtro para alternar el subconjunto de elementos mostrado.
 pub fn filter_chip(icon: &str, label: &str, count: usize, active: bool) -> gtk4::ToggleButton {
     let button = gtk4::ToggleButton::new();
     let content = gtk4::Box::new(gtk4::Orientation::Horizontal, 6);
@@ -49,6 +52,7 @@ pub enum BadgeKind {
     Check,
 }
 
+/// Construye una etiqueta de estado para resumir una característica del elemento.
 pub fn badge(kind: BadgeKind) -> gtk4::Label {
     let (text, class) = match kind {
         BadgeKind::Safe => ("Safe to Clean", "pc-safe"),
@@ -62,6 +66,8 @@ pub fn badge(kind: BadgeKind) -> gtk4::Label {
     label
 }
 
+/// Construye el soporte visual del icono para mantener uniforme su presentación en las
+/// tarjetas.
 pub fn icon_tile(color: &str, icon: &str) -> gtk4::Box {
     let tile = gtk4::Box::new(gtk4::Orientation::Horizontal, 0);
     tile.add_css_class("pc-icon-tile");
@@ -90,6 +96,8 @@ pub struct ItemCard {
     pub percent: gtk4::Label,
 }
 
+/// Construye una tarjeta de elemento con su contenido y acciones para reutilizar el diseño de
+/// revisión.
 pub fn item_card(
     checkbox: Option<&gtk4::CheckButton>,
     icon: &gtk4::Box,

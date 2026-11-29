@@ -21,6 +21,7 @@ pub enum SystemRuleType {
 }
 
 impl SystemRuleType {
+    /// Proporciona el nombre legible del elemento para mostrarlo en la interfaz.
     pub fn display_name(&self) -> &'static str {
         match self {
             Self::TmpDirectory => "Temporary Files (/tmp)",
@@ -33,6 +34,7 @@ impl SystemRuleType {
         }
     }
 
+    /// Explica el alcance del elemento para ayudar al usuario a decidir si debe seleccionarlo.
     pub fn description(&self) -> &'static str {
         match self {
             Self::TmpDirectory => "Temporary files in /tmp owned by current user",
@@ -45,6 +47,7 @@ impl SystemRuleType {
         }
     }
 
+    /// Selecciona el nombre del icono que representa este elemento en la interfaz.
     pub fn icon_name(&self) -> &'static str {
         match self {
             Self::TmpDirectory => "pc-folder-documents-symbolic",
@@ -57,10 +60,14 @@ impl SystemRuleType {
         }
     }
 
+    /// Indica si la regla exige privilegios para evitar operaciones que la aplicación no puede
+    /// ejecutar directamente.
     pub fn requires_root(&self) -> bool {
         matches!(self, Self::OldKernels | Self::PackageCache)
     }
 
+    /// Enumera las ubicaciones conocidas de la categoría para construir los objetivos del
+    /// sistema.
     pub fn paths(&self) -> Vec<PathBuf> {
         match self {
             Self::TmpDirectory => vec![PathBuf::from("/tmp")],
@@ -88,6 +95,7 @@ impl SystemRuleType {
         }
     }
 
+    /// Reúne las variantes disponibles para recorrerlas de forma consistente.
     pub fn all() -> &'static [SystemRuleType] {
         &[
             Self::TmpDirectory,
@@ -98,6 +106,8 @@ impl SystemRuleType {
         ]
     }
 
+    /// Selecciona las reglas que necesitan privilegios para separarlas de la limpieza del
+    /// usuario.
     pub fn root_rules() -> &'static [SystemRuleType] {
         &[Self::OldKernels, Self::PackageCache]
     }
@@ -112,6 +122,8 @@ pub struct SystemRule {
 }
 
 impl SystemRule {
+    /// Inicializa el estado y las dependencias de este componente para gestionar las reglas del
+    /// sistema.
     pub fn new(rule_type: SystemRuleType) -> Self {
         Self {
             id: Uuid::new_v4(),
@@ -121,24 +133,30 @@ impl SystemRule {
         }
     }
 
+    /// Obtiene las rutas aplicables, respetando las ubicaciones personalizadas cuando existen.
     pub fn effective_paths(&self) -> Vec<PathBuf> {
         self.custom_paths
             .clone()
             .unwrap_or_else(|| self.rule_type.paths())
     }
 
+    /// Proporciona el nombre legible del elemento para mostrarlo en la interfaz.
     pub fn display_name(&self) -> &'static str {
         self.rule_type.display_name()
     }
 
+    /// Explica el alcance del elemento para ayudar al usuario a decidir si debe seleccionarlo.
     pub fn description(&self) -> &'static str {
         self.rule_type.description()
     }
 
+    /// Indica si la regla exige privilegios para evitar operaciones que la aplicación no puede
+    /// ejecutar directamente.
     pub fn requires_root(&self) -> bool {
         self.rule_type.requires_root()
     }
 
+    /// Construye las reglas iniciales para ofrecer objetivos de limpieza conocidos.
     pub fn defaults() -> Vec<Self> {
         SystemRuleType::all()
             .iter()

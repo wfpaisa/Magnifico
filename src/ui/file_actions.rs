@@ -1,5 +1,5 @@
-//! Per-row file actions: a quick preview and "Show in Files". Both only
-//! look at the file; neither changes it.
+//! Acciones de archivo por fila: una vista previa rápida y "Mostrar en Archivos". Ambas
+//! solo examinan el archivo; ninguna lo modifica.
 
 use crate::i18n::{tr, tr_args};
 use gtk4::gio;
@@ -8,12 +8,13 @@ use gtk4::prelude::*;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
-/// Largest image the preview decodes, so a huge file cannot stall the UI.
+/// Imagen más grande que la vista previa decodifica, para que un archivo enorme no bloquee la UI.
 const MAX_PREVIEW_IMAGE: u64 = 40 * 1024 * 1024;
-/// Bytes of a text file shown in the preview.
+/// Bytes de un archivo de texto que se muestran en la vista previa.
 const TEXT_PREVIEW_BYTES: usize = 4096;
 
-/// Preview button (files only) and "Show in Files" button for one row.
+/// Construye los botones de vista previa, solo para archivos, y de localización en el gestor
+/// para permitir revisar un objetivo.
 pub fn buttons(path: &Path, is_dir: bool) -> gtk4::Box {
     let buttons = gtk4::Box::new(gtk4::Orientation::Horizontal, 0);
     buttons.set_valign(gtk4::Align::Center);
@@ -26,7 +27,7 @@ pub fn buttons(path: &Path, is_dir: bool) -> gtk4::Box {
         let popover = gtk4::Popover::new();
         preview.set_popover(Some(&popover));
         let path = path.to_path_buf();
-        // Built on open: rows are many, previews are rare.
+        // Se construye al abrir: las filas son muchas y las vistas previas son raras.
         popover.connect_show(move |popover| {
             popover.set_child(Some(&preview_content(&path)));
         });
@@ -43,9 +44,8 @@ pub fn buttons(path: &Path, is_dir: bool) -> gtk4::Box {
     buttons
 }
 
-/// Middle click shows the item in the file manager (selected when the file
-/// manager supports it); right click copies its full path. `path` is asked
-/// for on click, so rows can work it out only when needed.
+/// Conecta el clic central para localizar y el derecho para copiar la ruta completa; obtiene la
+/// ruta al pulsar para calcularla solo cuando se necesita.
 pub fn path_clicks(widget: &impl IsA<gtk4::Widget>, path: impl Fn() -> Option<PathBuf> + 'static) {
     let widget = widget.as_ref();
     let hint = tr("Middle-click to show in Files · Right-click to copy the path");
@@ -85,7 +85,7 @@ pub fn path_clicks(widget: &impl IsA<gtk4::Widget>, path: impl Fn() -> Option<Pa
     widget.add_controller(click);
 }
 
-/// Deepest folder holding every path, for items made of many files.
+/// Obtiene el directorio compartido para abrir una ubicación representativa de la selección.
 pub fn common_folder<'a>(paths: impl IntoIterator<Item = &'a Path>) -> Option<PathBuf> {
     let mut common: Option<PathBuf> = None;
     for path in paths {
@@ -100,8 +100,8 @@ pub fn common_folder<'a>(paths: impl IntoIterator<Item = &'a Path>) -> Option<Pa
     common
 }
 
-/// Open the file manager with `path` selected. Falls back to opening the
-/// containing folder when no file manager answers on D-Bus.
+/// Solicita por D-Bus mostrar el objetivo seleccionado y, si ningún gestor responde, abre su
+/// carpeta contenedora para permitir localizarlo.
 pub fn show_in_files(path: &Path) {
     let uri = gio::File::for_path(path).uri().to_string();
     let parent = path.parent().map(Path::to_path_buf);
@@ -134,6 +134,7 @@ pub fn show_in_files(path: &Path) {
     );
 }
 
+/// Abre la carpeta con la aplicación predeterminada para explorar su contenido.
 fn open_folder(folder: Option<&Path>) {
     let Some(folder) = folder else { return };
     let uri = gio::File::for_path(folder).uri();
@@ -142,6 +143,7 @@ fn open_folder(folder: Option<&Path>) {
     }
 }
 
+/// Abre el archivo con su aplicación asociada para que el usuario pueda revisarlo.
 fn open_with_default_app(path: &Path) {
     let uri = gio::File::for_path(path).uri();
     if let Err(error) = gio::AppInfo::launch_default_for_uri(&uri, None::<&gio::AppLaunchContext>) {
@@ -149,6 +151,7 @@ fn open_with_default_app(path: &Path) {
     }
 }
 
+/// Muestra una vista previa del archivo para ayudar a decidir si debe conservarse.
 fn preview_content(path: &Path) -> gtk4::Widget {
     let content = gtk4::Box::new(gtk4::Orientation::Vertical, 8);
     content.set_margin_top(6);
@@ -210,6 +213,7 @@ fn preview_content(path: &Path) -> gtk4::Widget {
     content.upcast()
 }
 
+/// Construye el contenido de la vista previa para presentarlo dentro del diálogo.
 fn preview_body(
     path: &Path,
     content_type: &str,
@@ -249,6 +253,8 @@ fn preview_body(
 mod tests {
     use std::path::{Path, PathBuf};
 
+    /// Calcula el ancestro compartido de varias rutas para localizar la selección en el gestor
+    /// de archivos.
     #[test]
     fn common_folder_of_paths() {
         let paths = [

@@ -16,16 +16,17 @@ pub struct RemovalItem {
     pub safe: bool,
 }
 
-/// An extra choice shown above the footer, such as also removing app data.
-/// `item_bytes[i]` is added to the total while the switch is on and item `i`
-/// is selected.
+/// Una opción extra mostrada sobre el pie, como borrar también los datos de la aplicación.
+/// `item_bytes[i]` se suma al total mientras el interruptor está activo y el elemento `i`
+/// está seleccionado.
 pub struct RemovalOption {
     pub label: String,
     pub item_bytes: Vec<u64>,
     pub active: bool,
 }
 
-/// Keep the entries of `values` whose index was picked in the sheet.
+/// Conserva los valores cuyos índices fueron elegidos para trasladar la selección del diálogo a
+/// los objetivos originales.
 pub fn pick<T>(values: Vec<T>, picked: &[usize]) -> Vec<T> {
     values
         .into_iter()
@@ -35,7 +36,8 @@ pub fn pick<T>(values: Vec<T>, picked: &[usize]) -> Vec<T> {
         .collect()
 }
 
-/// Every item is listed and removed together; nothing can be unchecked.
+/// Presenta los objetivos como un conjunto indivisible para confirmar su retirada sin permitir
+/// desmarcarlos.
 pub fn present_fixed(
     parent: &impl IsA<gtk4::Widget>,
     title: &str,
@@ -49,8 +51,8 @@ pub fn present_fixed(
     });
 }
 
-/// Items are listed largest first, each with a check. The callback gets the
-/// indices (in the order given) of the checked items, or `None` if cancelled.
+/// Ordena los elementos por tamaño y permite marcarlos; devuelve sus índices originales o None
+/// si se cancela para respetar la selección revisada.
 pub fn present(
     parent: &impl IsA<gtk4::Widget>,
     title: &str,
@@ -64,8 +66,8 @@ pub fn present(
     });
 }
 
-/// Like [`present`], with an optional switch; the callback also receives
-/// whether that switch was on.
+/// Añade una opción conmutada al diálogo y devuelve su estado junto a los índices elegidos para
+/// configurar la retirada.
 pub fn present_with_option(
     parent: &impl IsA<gtk4::Widget>,
     title: &str,
@@ -78,7 +80,7 @@ pub fn present_with_option(
     build(parent, title, items, trash, notice, option, true, response);
 }
 
-/// Shared state of an open sheet: what is checked and the labels that show it.
+/// Estado compartido de una hoja abierta: qué está marcado y las etiquetas que lo muestran.
 struct Sheet {
     bytes: Vec<u64>,
     extra: Vec<u64>,
@@ -94,11 +96,15 @@ struct Sheet {
 }
 
 impl Sheet {
+    /// Obtiene los índices seleccionados en su orden original para devolver los objetivos que
+    /// debe procesar el llamante.
     fn picked(&self) -> Vec<usize> {
         let selected = self.selected.borrow();
         (0..selected.len()).filter(|&i| selected[i]).collect()
     }
 
+    /// Recalcula selección, bytes y extras para mantener el resumen y el botón de confirmación
+    /// coherentes con las casillas.
     fn refresh(&self) {
         let picked = self.picked();
         let count = picked.len();
@@ -138,6 +144,8 @@ impl Sheet {
         }
     }
 
+    /// Marca o desmarca todas las filas evitando señales recursivas para aplicar una selección
+    /// global consistente.
     fn set_all(&self, on: bool) {
         self.selected.borrow_mut().iter_mut().for_each(|s| *s = on);
         self.syncing.set(true);
@@ -149,6 +157,8 @@ impl Sheet {
     }
 }
 
+/// Construye el diálogo común de retirada con su selección, tamaños y respuesta para compartir
+/// las variantes de confirmación.
 #[allow(clippy::too_many_arguments)]
 fn build(
     parent: &impl IsA<gtk4::Widget>,
@@ -171,7 +181,7 @@ fn build(
     header.set_title_widget(Some(&gtk4::Label::new(Some(&tr(title)))));
     content.append(&header);
     let count = items.len();
-    // Summary above the list: what will be removed and how it is removed.
+    // Resumen sobre la lista: qué se eliminará y cómo se elimina.
     let summary = gtk4::Box::new(gtk4::Orientation::Vertical, 6);
     summary.add_css_class("pc-removal-summary");
     let top = gtk4::Box::new(gtk4::Orientation::Horizontal, 12);
@@ -202,7 +212,7 @@ fn build(
     body.set_margin_end(24);
     let scroll = gtk4::ScrolledWindow::builder()
         .hscrollbar_policy(gtk4::PolicyType::Never)
-        // Rows arrive after the dialog is shown, so reserve their height now.
+        // Las filas llegan después de mostrar el diálogo, así que se reserva su altura ahora.
         .min_content_height((count as i32 * 72).clamp(96, 420))
         .max_content_height(420)
         .propagate_natural_height(true)
@@ -259,7 +269,7 @@ fn build(
         all.connect_toggled(move |all| {
             if let Some(sheet) = weak.upgrade() {
                 if !sheet.syncing.get() {
-                    // A partial selection becomes "all"; a full one becomes "none".
+                    // Una selección parcial pasa a "todo"; una completa pasa a "ninguno".
                     let on = all.is_active() || all.is_inconsistent();
                     sheet.set_all(on);
                 }
@@ -275,7 +285,7 @@ fn build(
         });
     }
 
-    // Largest first, so the items that matter most are seen first.
+    // Los mayores primero, para que los elementos más relevantes se vean antes.
     let mut order: Vec<_> = items.into_iter().enumerate().collect();
     order.sort_by_key(|(_, item)| std::cmp::Reverse(item.bytes));
     let weak_body = body.downgrade();
@@ -372,7 +382,7 @@ fn build(
             callback(None);
         }
     });
-    // No dark veil over the window while the sheet is open.
+    // Sin velo oscuro sobre la ventana mientras la hoja está abierta.
     if let Some(root) = parent.root().map(|root| root.upcast::<gtk4::Widget>()) {
         root.add_css_class("pc-no-dim");
         dialog.connect_closed(move |_| root.remove_css_class("pc-no-dim"));
@@ -381,7 +391,8 @@ fn build(
     cancel.grab_focus();
 }
 
-/// Group a rule-based scan by its visible source rather than adding thousands of rows.
+/// Agrupa el análisis por su origen visible para presentar objetivos revisables sin crear miles
+/// de filas de archivos.
 pub fn scan_items(scan: &crate::models::ScanResult) -> Vec<RemovalItem> {
     let mut groups = std::collections::BTreeMap::new();
     for file in &scan.files {

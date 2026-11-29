@@ -20,7 +20,7 @@ use std::{
     sync::Arc,
 };
 
-/// Index, name, icon, size, source, selectable and a folder to reveal.
+/// Índice, nombre, icono, tamaño, origen, seleccionable y una carpeta a revelar.
 type Entry = (
     usize,
     String,
@@ -54,6 +54,8 @@ struct Inner {
     dirty: Cell<bool>,
 }
 impl UninstallerPage {
+    /// Inicializa el estado y las dependencias de este componente para gestionar la revisión de
+    /// aplicaciones y restos.
     pub fn new(store: ReviewScanStore) -> Self {
         let widget = gtk4::Box::new(gtk4::Orientation::Vertical, 18);
         widget.add_css_class("pc-review-page");
@@ -182,9 +184,12 @@ impl UninstallerPage {
         page.sync_store();
         page
     }
+    /// Devuelve el contenedor visual para integrar este componente en la interfaz.
     pub fn widget(&self) -> &gtk4::Box {
         &self.0.widget
     }
+    /// Cambia a la vista de restos para revisar datos conservados tras desinstalar
+    /// aplicaciones.
     pub fn show_leftovers(&self, active: bool) {
         if active {
             self.0.leftovers_tab.set_active(true);
@@ -192,11 +197,15 @@ impl UninstallerPage {
             self.0.installed_tab.set_active(true);
         }
     }
+    /// Obtiene el inventario de este componente para ofrecer elementos que el usuario pueda
+    /// revisar.
     fn scan(&self) {
         if !self.0.busy.get() {
             self.0.store.request(Kind::Apps, true);
         }
     }
+    /// Sincroniza la página con el inventario compartido para reutilizar los resultados del
+    /// análisis.
     fn sync_store(&self) {
         if let Some(snapshot) = self.0.store.apps() {
             let changed = self
@@ -219,6 +228,8 @@ impl UninstallerPage {
             self.update();
         }
     }
+    /// Obtiene las entradas del inventario activo para aplicar la búsqueda y la selección de la
+    /// página.
     fn entries(&self) -> Vec<Entry> {
         let mut entries: Vec<_> = if self.0.leftovers_tab.is_active() {
             self.0
@@ -274,6 +285,8 @@ impl UninstallerPage {
         });
         entries
     }
+    /// Reconstruye la presentación a partir del estado actual para reflejar los datos
+    /// disponibles.
     fn render(&self) {
         let p = &self.0;
         if !p.widget.is_mapped() {
@@ -404,6 +417,7 @@ impl UninstallerPage {
         });
         self.update();
     }
+    /// Actualiza el estado y sus indicadores para reflejar los cambios del usuario.
     fn update(&self) {
         let p = &self.0;
         let busy = p.busy.get() || p.store.loading(Kind::Apps);
@@ -439,6 +453,7 @@ impl UninstallerPage {
             ));
         }
     }
+    /// Presenta la confirmación de la selección antes de iniciar la operación solicitada.
     fn confirm(&self) {
         if self.0.busy.get() {
             return;
@@ -628,6 +643,7 @@ impl UninstallerPage {
         );
     }
 }
+/// Resuelve el icono de una aplicación para identificarla en el inventario de desinstalación.
 fn app_icon(icon: Option<&str>) -> gtk4::Image {
     let image = gtk4::Image::new();
     if let Some(icon) = icon.and_then(|s| gio::Icon::for_string(s).ok()) {
@@ -637,6 +653,7 @@ fn app_icon(icon: Option<&str>) -> gtk4::Image {
     }
     image
 }
+/// Cambia entre aplicaciones y restos para presentar las acciones propias de cada inventario.
 fn set_tab(button: &gtk4::ToggleButton, title: &str, count: usize) {
     if let Some(label) = button
         .child()

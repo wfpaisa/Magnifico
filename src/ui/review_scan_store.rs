@@ -1,5 +1,5 @@
-//! Shared snapshots for Overview, sidebar and both review pages.
-//! Visits reuse a completed scan; only explicit scans replace it.
+//! Instantáneas compartidas para el resumen, la barra lateral y ambas páginas de revisión.
+//! Las visitas reutilizan un análisis completado; solo los análisis explícitos lo sustituyen.
 use crate::services::{
     self,
     app_leftovers::{self, AppLeftover, Status},
@@ -29,6 +29,7 @@ pub enum Kind {
     Games,
 }
 impl Kind {
+    /// Asocia cada inventario a una posición estable para almacenar su estado compartido.
     fn index(self) -> usize {
         match self {
             Self::LargeFiles => 0,
@@ -60,10 +61,11 @@ pub struct LargeInventory {
 #[derive(Clone, Default)]
 pub struct ItemInventory {
     pub items: Vec<ReviewItem>,
-    /// Decoded covers keyed by item location.
+    /// Portadas decodificadas indexadas por la ubicación del elemento.
     pub covers: HashMap<PathBuf, Arc<Thumbnail>>,
 }
 impl ItemInventory {
+    /// Obtiene el espacio contabilizado para alimentar los resúmenes del inventario.
     pub fn bytes(&self) -> u64 {
         self.items.iter().map(|i| i.bytes).sum()
     }
@@ -74,14 +76,18 @@ pub struct AppInventory {
     pub leftovers: Vec<AppLeftover>,
 }
 impl LargeInventory {
+    /// Obtiene el espacio contabilizado para alimentar los resúmenes del inventario.
     pub fn bytes(&self) -> u64 {
         self.files.iter().map(|f| f.size).sum()
     }
 }
 impl AppInventory {
+    /// Obtiene los bytes de aplicaciones para alimentar el resumen sin repetir el inventario.
     pub fn app_bytes(&self) -> u64 {
         self.apps.iter().map(InstalledApp::size).sum()
     }
+    /// Obtiene los bytes de restos para mantener su resumen separado de las aplicaciones
+    /// instaladas.
     pub fn leftover_bytes(&self) -> u64 {
         self.leftovers.iter().map(AppLeftover::size).sum()
     }
@@ -110,6 +116,7 @@ struct State {
     cancel: Arc<AtomicBool>,
 }
 impl Drop for State {
+    /// Libera los recursos asociados al valor para no dejar trabajo ni permisos retenidos.
     fn drop(&mut self) {
         self.cancel.store(true, Ordering::Relaxed);
     }
@@ -119,17 +126,23 @@ pub struct ReviewScanStore(Rc<State>);
 #[derive(Clone)]
 pub struct WeakReviewScanStore(std::rc::Weak<State>);
 impl WeakReviewScanStore {
+    /// Recupera el componente si sigue existiendo para ejecutar una acción sin retenerlo
+    /// indefinidamente.
     pub fn upgrade(&self) -> Option<ReviewScanStore> {
         self.0.upgrade().map(ReviewScanStore)
     }
 }
 impl ReviewScanStore {
+    /// Inicializa el estado y las dependencias de este componente para gestionar el inventario
+    /// compartido de revisión.
     pub fn new() -> Self {
         let media = std::sync::Mutex::new(MediaCache::default());
         Self::with_job(Arc::new(move |kind, minimum, cancel| {
             scan(kind, minimum, cancel, &media)
         }))
     }
+    /// Crea el estado con una tarea de análisis configurable para compartir el mismo flujo de
+    /// ejecución.
     fn with_job(job: Job) -> Self {
         Self(Rc::new(State {
             summary_present: std::cell::Cell::new(false),
@@ -140,55 +153,71 @@ impl ReviewScanStore {
             cancel: Arc::new(AtomicBool::new(false)),
         }))
     }
+    /// Crea una referencia débil para observar el componente sin prolongar su ciclo de vida.
     pub fn downgrade(&self) -> WeakReviewScanStore {
         WeakReviewScanStore(Rc::downgrade(&self.0))
     }
+    /// Devuelve la instantánea de archivos grandes para compartirla entre la página y el
+    /// resumen.
     pub fn large(&self) -> Option<Arc<LargeInventory>> {
         match &self.0.slots.borrow()[0].inventory {
             Some(Inventory::Large(v)) => Some(v.clone()),
             _ => None,
         }
     }
+    /// Devuelve la instantánea de aplicaciones para reutilizar el mismo inventario en todas las
+    /// vistas.
     pub fn apps(&self) -> Option<Arc<AppInventory>> {
         match &self.0.slots.borrow()[1].inventory {
             Some(Inventory::Apps(v)) => Some(v.clone()),
             _ => None,
         }
     }
-    /// Models or games found by the last scan.
+    /// Devuelve la instantánea de juegos o modelos para mantener consistente su revisión.
     pub fn items(&self, kind: Kind) -> Option<Arc<ItemInventory>> {
         match &self.0.slots.borrow()[kind.index()].inventory {
             Some(Inventory::Items(v)) => Some(v.clone()),
             _ => None,
         }
     }
+    /// Consulta si hay un análisis pendiente para mostrar su indicador de carga.
     pub fn loading(&self, kind: Kind) -> bool {
         self.0.slots.borrow()[kind.index()].loading
     }
+    /// Consulta el último error de análisis para comunicarlo sin perder el estado compartido.
     pub fn error(&self, kind: Kind) -> Option<String> {
         self.0.slots.borrow()[kind.index()].error.clone()
     }
+    /// Consulta si hay trabajo en curso para evitar operaciones incompatibles.
     pub fn busy(&self) -> bool {
         self.0.slots.borrow().iter().any(|s| s.loading)
     }
+    /// Consulta el tamaño mínimo aplicado para determinar el alcance del inventario de archivos
+    /// grandes.
     pub fn minimum(&self) -> u64 {
         self.0.minimum.get()
     }
+    /// Registra un observador para avisarle cuando cambie el estado compartido.
     pub fn subscribe(&self, listener: impl Fn() + 'static) {
         self.0.listeners.borrow_mut().push(Rc::new(listener));
     }
+    /// Avisa a los observadores para que las vistas compartidas reflejen el estado actualizado.
     fn notify(&self) {
         let listeners = self.0.listeners.borrow().clone();
         for listener in listeners {
             listener();
         }
     }
+    /// Retira rutas del inventario disponible sin iniciar trabajos para reflejar eliminaciones
+    /// externas confirmadas.
     pub fn forget_paths(&self, paths: &[PathBuf]) {
         self.apply_removed(&RemovalUpdate {
             paths: paths.iter().cloned().collect(),
             ..Default::default()
         });
     }
+    /// Descuenta las eliminaciones confirmadas para actualizar el estado sin repetir el
+    /// análisis.
     pub fn apply_removed(&self, update: &RemovalUpdate) {
         if update.paths.is_empty() && update.uninstalled.is_empty() {
             return;
@@ -198,7 +227,7 @@ impl ReviewScanStore {
         {
             let mut slots = self.0.slots.borrow_mut();
             for slot in slots.iter_mut() {
-                // An older scan must not put successfully deleted entries back.
+                // Un análisis antiguo no debe volver a incluir entradas ya borradas con éxito.
                 if slot.loading {
                     slot.revision += 1;
                     if slot.inventory.is_none() {
@@ -219,20 +248,24 @@ impl ReviewScanStore {
             "forget_paths"
         );
     }
+    /// Registra si existe un resumen previo para coordinar su presentación con el inventario.
     pub fn set_summary_present(&self, present: bool) {
         if self.0.summary_present.replace(present) != present {
             self.notify();
         }
     }
+    /// Indica si existe un resumen previo para decidir qué estado inicial mostrar.
     pub fn has_summary(&self) -> bool {
         self.0.summary_present.get()
     }
+    /// Solicita los análisis de todas las categorías para actualizar el inventario completo.
     pub fn request_all(&self, force: bool) {
         self.request(Kind::LargeFiles, force);
         self.request(Kind::Apps, force);
         self.request(Kind::Models, force);
         self.request(Kind::Games, force);
     }
+    /// Escalona los análisis de categorías para evitar iniciarlos todos a la vez.
     pub fn request_all_staggered(&self, force: bool) {
         self.request_delayed(
             Kind::LargeFiles,
@@ -243,6 +276,8 @@ impl ReviewScanStore {
         self.request_delayed(Kind::Models, force, 750 + Kind::Models.index() as u64 * 250);
         self.request_delayed(Kind::Games, force, 750 + Kind::Games.index() as u64 * 250);
     }
+    /// Solicita el inventario de archivos grandes con su umbral para actualizar esa categoría
+    /// compartida.
     pub fn request_large(&self, minimum: u64, force: bool) {
         if self.loading(Kind::LargeFiles) {
             return;
@@ -250,9 +285,11 @@ impl ReviewScanStore {
         let changed = self.0.minimum.replace(minimum) != minimum;
         self.request(Kind::LargeFiles, force || changed);
     }
+    /// Solicita un análisis del inventario para actualizar los resultados compartidos.
     pub fn request(&self, kind: Kind, force: bool) {
         self.request_delayed(kind, force, 0);
     }
+    /// Programa el análisis con un retraso para distribuir la carga de trabajo.
     fn request_delayed(&self, kind: Kind, force: bool, delay_ms: u64) {
         {
             let mut slots = self.0.slots.borrow_mut();
@@ -302,6 +339,8 @@ impl ReviewScanStore {
     }
 }
 impl Inventory {
+    /// Retira elementos confirmados de la instantánea para conservar únicamente los objetivos
+    /// pendientes.
     fn remove(&mut self, update: &RemovalUpdate) -> bool {
         let affected =
             |path: &std::path::Path| update.removes(path) || update.bytes_under(path) > 0;
@@ -418,6 +457,8 @@ impl Inventory {
         true
     }
 }
+/// Descuenta los objetivos retirados y sus tamaños para aplicar resultados parciales al
+/// inventario.
 fn remove_targets(targets: &mut Vec<services::TrashTarget>, update: &RemovalUpdate) -> u64 {
     let mut removed = 0;
     targets.retain_mut(|target| {
@@ -438,14 +479,17 @@ fn remove_targets(targets: &mut Vec<services::TrashTarget>, update: &RemovalUpda
     removed
 }
 
-// Cached decoded pixels are shared across snapshots. Metadata checks and decoding
-// both run on the scan worker; changed files replace only their own cache entry.
+// Los píxeles decodificados en caché se comparten entre instantáneas. Las comprobaciones de
+// metadatos y la decodificación se ejecutan en el hilo de trabajo del análisis; los archivos
+// cambiados solo sustituyen su propia entrada de caché.
 #[derive(Clone, PartialEq, Eq)]
 struct Stamp {
     modified: std::time::SystemTime,
     bytes: u64,
 }
 impl Stamp {
+    /// Obtiene una instantánea del estado bajo su mecanismo de sincronización para compartir
+    /// una lectura coherente.
     fn read(path: &std::path::Path) -> Option<Self> {
         let metadata = std::fs::metadata(path).ok()?;
         Some(Self {
@@ -459,6 +503,8 @@ struct DecodedCache<T> {
     entries: MediaEntries<T>,
 }
 impl<T> Default for DecodedCache<T> {
+    /// Construye los valores iniciales de este tipo para disponer de una configuración de
+    /// referencia en el inventario compartido de revisión.
     fn default() -> Self {
         Self {
             entries: HashMap::new(),
@@ -466,9 +512,13 @@ impl<T> Default for DecodedCache<T> {
     }
 }
 impl<T> DecodedCache<T> {
+    /// Conserva los elementos no retirados para actualizar la instantánea sin repetir el
+    /// análisis.
     fn retain(&mut self, keep: impl FnMut(&PathBuf, &mut (Option<Stamp>, Option<Arc<T>>)) -> bool) {
         self.entries.retain(keep);
     }
+    /// Reutiliza la imagen decodificada mientras sus metadatos no cambien para evitar trabajo
+    /// repetido en las filas.
     fn get_or_decode(
         &mut self,
         path: &std::path::Path,
@@ -492,6 +542,7 @@ struct MediaCache {
     covers: [DecodedCache<Thumbnail>; 2],
 }
 
+/// Ejecuta el análisis de la categoría solicitada para publicar una instantánea compartida.
 fn scan(
     kind: Kind,
     minimum: u64,
@@ -571,6 +622,7 @@ fn scan(
         }
     }
 }
+/// Obtiene la vista previa del elemento para enriquecer su fila sin repetir decodificaciones.
 fn preview(file: &FoundFile) -> FilePreview {
     let Ok(info) = gio::File::for_path(&file.path).query_info(
         "standard::icon,thumbnail::path,thumbnail::is-valid",
@@ -594,13 +646,17 @@ fn preview(file: &FoundFile) -> FilePreview {
     }
 }
 
-// Only small, decoded pixel buffers cross into the GTK thread. Neither disk
-// access nor thumbnail decoding runs while constructing a file row.
+// Solo los búferes de píxeles pequeños y ya decodificados cruzan hacia el hilo de GTK. Ni el
+// acceso al disco ni la decodificación de miniaturas se ejecutan al construir una fila de
+// archivo.
+/// Decodifica y limita una miniatura para mostrar archivos sin ampliar sus filas por imágenes
+/// enormes.
 fn decode_thumbnail(path: &std::path::Path) -> Option<Thumbnail> {
     let pixbuf = gtk4::gdk_pixbuf::Pixbuf::from_file_at_scale(path, 36, 36, true).ok()?;
     bounded_thumbnail(&pixbuf)
 }
-/// A centred 36×36 square from a cover of any shape (Steam headers are wide).
+/// Recorta una portada de cualquier proporción a un cuadrado centrado de 36 por 36 para
+/// mantener uniforme la fila del juego.
 fn decode_cover(path: &std::path::Path) -> Option<Thumbnail> {
     let pixbuf = gtk4::gdk_pixbuf::Pixbuf::from_file(path).ok()?;
     let short = pixbuf.width().min(pixbuf.height()).max(1);
@@ -618,6 +674,7 @@ fn decode_cover(path: &std::path::Path) -> Option<Thumbnail> {
     );
     bounded_thumbnail(&square.copy()?)
 }
+/// Acota las dimensiones de una imagen para mantener la geometría de las filas del inventario.
 fn bounded_thumbnail(pixbuf: &gtk4::gdk_pixbuf::Pixbuf) -> Option<Thumbnail> {
     let longest = pixbuf.width().max(pixbuf.height());
     let bounded = if longest > 36 {
@@ -641,7 +698,8 @@ fn bounded_thumbnail(pixbuf: &gtk4::gdk_pixbuf::Pixbuf) -> Option<Thumbnail> {
 #[cfg(test)]
 mod bench {
     use super::*;
-    /// Times every part of "Scan Everything" on this computer's real home.
+    /// Mide cada parte del análisis completo sobre la carpeta personal real para diagnosticar
+    /// su rendimiento mediante una prueba manual.
     #[test]
     #[ignore = "Reads the real home folder; run with --ignored --nocapture"]
     fn time_each_scan() {
@@ -688,6 +746,8 @@ mod bench {
 mod tests {
     use super::*;
 
+    /// Construye un objetivo temporal de prueba para comprobar los descuentos del inventario
+    /// compartido.
     fn target(path: &str, size: u64) -> services::TrashTarget {
         services::TrashTarget {
             path: path.into(),
@@ -697,6 +757,8 @@ mod tests {
             inode: 0,
         }
     }
+    /// Construye un resto de aplicación de prueba para verificar actualizaciones parciales del
+    /// inventario.
     fn leftover(path: &str, size: u64) -> AppLeftover {
         AppLeftover {
             key: path.into(),
@@ -712,6 +774,8 @@ mod tests {
             }],
         }
     }
+    /// Verifica que la desinstalación y la retirada parcial de restos descuentan datos sin
+    /// lanzar análisis ni indicadores de carga.
     #[test]
     fn uninstall_and_partial_leftover_removals_discount_without_jobs_or_loading() {
         let store =
@@ -769,6 +833,8 @@ mod tests {
             "shared old snapshots remain unchanged"
         );
     }
+    /// Verifica que un inventario único se actualiza directamente y los juegos fallidos
+    /// permanecen.
     #[test]
     fn unique_inventory_is_mutated_in_place_and_partial_game_failures_remain() {
         let mut inventory = Inventory::Items(Arc::new(ItemInventory {
@@ -803,6 +869,7 @@ mod tests {
             std::path::Path::new("/games/shaders")
         );
     }
+    /// Verifica que el descuento de rutas mantiene un coste acotado con inventarios grandes.
     #[test]
     fn forget_paths_performance_with_large_snapshot() {
         let store =
@@ -832,6 +899,7 @@ mod tests {
         assert_eq!(store.items(Kind::Models).unwrap().items.len(), 49_999);
         assert!(!store.busy());
     }
+    /// Verifica que las imágenes decodificadas se reutilizan hasta que cambian sus metadatos.
     #[test]
     fn decoded_media_is_shared_until_path_metadata_changes() {
         let dir = tempfile::tempdir().unwrap();
@@ -851,6 +919,7 @@ mod tests {
             .unwrap();
         assert!(!Arc::ptr_eq(&first, &third));
     }
+    /// Verifica que finalizar un análisis antiguo no recupera elementos ya retirados.
     #[test]
     fn finishing_an_old_scan_does_not_resurrect_removed_items() {
         let context = glib::MainContext::new();
@@ -902,6 +971,8 @@ mod tests {
             .unwrap();
     }
 
+    /// Verifica que retirar rutas actualiza las instantáneas de revisión sin analizar ni
+    /// alterar el inventario de aplicaciones.
     #[test]
     fn forget_paths_updates_review_snapshots_without_scanning_or_touching_apps() {
         let directory = tempfile::tempdir().unwrap();
@@ -1012,6 +1083,7 @@ mod tests {
         assert!(!store.busy());
     }
 
+    /// Verifica que las miniaturas decodificadas no aumentan la altura de las filas.
     #[test]
     fn decoded_thumbnails_cannot_enlarge_file_rows() {
         let pixbuf =
@@ -1022,6 +1094,7 @@ mod tests {
         assert_eq!((thumbnail.width, thumbnail.height), (36, 18));
         assert!(thumbnail.pixels.len() <= 36 * 36 * 4);
     }
+    /// Verifica que las páginas y el resumen comparten inventarios, nuevos análisis y errores.
     #[test]
     fn pages_and_overview_share_snapshots_rescans_and_failures() {
         let context = glib::MainContext::new();

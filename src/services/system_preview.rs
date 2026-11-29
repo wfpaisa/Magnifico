@@ -1,11 +1,11 @@
-//! Read-only package inventories shared by System and Overview.
+//! Inventarios de paquetes de solo lectura compartidos por System y Overview.
 
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::Path;
 use std::process::{Command, Stdio};
 
-/// Files directly in `dir` whose name passes `keep`, with their sizes.
+/// Enumera archivos de una ubicación del sistema para estimar los datos revisables.
 fn files_in(dir: &Path, keep: impl Fn(&str) -> bool) -> Vec<(String, u64)> {
     let Ok(entries) = fs::read_dir(dir) else {
         return Vec::new();
@@ -22,6 +22,7 @@ fn files_in(dir: &Path, keep: impl Fn(&str) -> bool) -> Vec<(String, u64)> {
     files
 }
 
+/// Ejecuta una consulta del sistema para construir una vista previa de limpieza.
 fn run(program: &str, args: &[&str]) -> Option<String> {
     let output = Command::new(program)
         .args(args)
@@ -32,7 +33,8 @@ fn run(program: &str, args: &[&str]) -> Option<String> {
     Some(String::from_utf8_lossy(&output.stdout).into_owned())
 }
 
-/// `name ver-rel` from `pacman -Q`.
+/// Obtiene los paquetes instalados para distinguir versiones vigentes y archivos de caché
+/// obsoletos.
 fn pacman_installed() -> HashMap<String, String> {
     run("pacman", &["-Q"])
         .unwrap_or_default()
@@ -44,8 +46,8 @@ fn pacman_installed() -> HashMap<String, String> {
         .collect()
 }
 
-/// `(name, ver-rel)` of a package file name such as
-/// `foo-bar-1:2.0-3-x86_64.pkg.tar.zst`.
+/// Extrae paquete y versión de un archivo de caché para relacionarlo con el inventario
+/// instalado.
 fn package_file_version(file: &str) -> Option<(&str, String)> {
     let stem = &file[..file.find(".pkg.tar")?];
     let mut parts = stem.rsplitn(4, '-');
@@ -56,8 +58,8 @@ fn package_file_version(file: &str) -> Option<(&str, String)> {
     Some((name, format!("{ver}-{rel}")))
 }
 
-/// Cached files `pacman -Sc` deletes: every version that is not the one
-/// installed.
+/// Identifica archivos de caché de versiones que ya no están instaladas para ofrecer su
+/// revisión.
 fn pacman_unused(
     files: Vec<(String, u64)>,
     installed: &HashMap<String, String>,
@@ -71,6 +73,7 @@ fn pacman_unused(
         .collect()
 }
 
+/// Suma el tamaño de la caché de pacman para presentar su ocupación.
 pub(crate) fn pacman_cache_bytes() -> u64 {
     let files = files_in(Path::new("/var/cache/pacman/pkg"), |name| {
         name.contains(".pkg.tar") && !name.ends_with(".sig")
@@ -81,6 +84,7 @@ pub(crate) fn pacman_cache_bytes() -> u64 {
         .sum()
 }
 
+/// Consulta los paquetes huérfanos para preparar una propuesta de limpieza revisable.
 pub(crate) fn pacman_orphan_names() -> Vec<String> {
     run("pacman", &["-Qdtq"])
         .unwrap_or_default()
@@ -97,6 +101,7 @@ pub(crate) fn pacman_orphan_names() -> Vec<String> {
         .collect()
 }
 
+/// Consulta el tamaño instalado de paquetes para estimar el espacio de la propuesta.
 pub(crate) fn pacman_installed_bytes(names: &[String]) -> u64 {
     if names.is_empty() {
         return 0;
@@ -126,6 +131,8 @@ pub(crate) fn pacman_installed_bytes(names: &[String]) -> u64 {
         .sum()
 }
 
+/// Separa los componentes de una referencia Flatpak para relacionar aplicaciones, runtimes y
+/// extensiones.
 fn split_ref(reference: &str) -> Option<(&str, &str)> {
     let mut parts = reference.split('/');
     let id = parts.next()?;
@@ -134,10 +141,8 @@ fn split_ref(reference: &str) -> Option<(&str, &str)> {
     Some((id, branch))
 }
 
-/// Runtimes no app uses, as Flatpak would see them. Extensions belong to
-/// the runtime whose id prefixes theirs (`org.gnome.Platform.Locale`) and
-/// go with it when the branch is one of that runtime's; one with a branch
-/// of its own (a GL driver) or no base at all (a theme) is kept.
+/// Detecta runtimes sin aplicaciones usuarias y sus extensiones de la misma rama; conserva
+/// extensiones con rama propia o sin base para no proponer componentes aún necesarios.
 pub(crate) fn flatpak_unused(apps: &[String], runtimes: &[String]) -> Vec<String> {
     let used: HashSet<(&str, &str)> = apps.iter().filter_map(|r| split_ref(r)).collect();
     let installed: Vec<(&str, &str)> = runtimes.iter().filter_map(|r| split_ref(r)).collect();
@@ -168,8 +173,8 @@ pub(crate) fn flatpak_unused(apps: &[String], runtimes: &[String]) -> Vec<String
                 None => true,
             }
         } else {
-            // A runtime proper goes; an add-on with no base installed
-            // (a theme, a GL driver) is kept.
+            // Un runtime propiamente dicho se va; un complemento sin base
+            // instalada (un tema, un controlador GL) se conserva.
             !(id.ends_with(".Platform") || id.ends_with(".Sdk"))
         };
         if !keep {
@@ -183,6 +188,7 @@ pub(crate) fn flatpak_unused(apps: &[String], runtimes: &[String]) -> Vec<String
 mod tests {
     use super::*;
 
+    /// Verifica que los nombres de caché de pacman se interpretan correctamente.
     #[test]
     fn reads_pacman_file_names() {
         assert_eq!(
@@ -192,6 +198,7 @@ mod tests {
         assert_eq!(package_file_version("notes.txt"), None);
     }
 
+    /// Verifica que se conservan las versiones de paquetes instaladas al evaluar la caché.
     #[test]
     fn pacman_keeps_only_installed_versions() {
         let installed = HashMap::from([("foo".to_string(), "1.0-2".to_string())]);
@@ -210,6 +217,7 @@ mod tests {
         );
     }
 
+    /// Verifica que la detección de Flatpak sin uso respeta runtimes y extensiones.
     #[test]
     fn flatpak_unused_follows_runtimes_and_their_extensions() {
         let apps = vec!["org.gnome.Platform/x86_64/50".to_string()];

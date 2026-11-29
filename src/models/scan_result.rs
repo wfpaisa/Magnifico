@@ -11,6 +11,8 @@ pub struct FileEntry {
 }
 
 impl FileEntry {
+    /// Inicializa el estado y las dependencias de este componente para gestionar los resultados
+    /// de análisis y limpieza.
     pub fn new(path: PathBuf, size: u64, is_directory: bool, is_symlink: bool) -> Self {
         Self {
             path,
@@ -28,8 +30,8 @@ pub struct ScanResult {
     pub total_size: u64,
     pub file_count: usize,
     pub dir_count: usize,
-    /// Folders whose whole contents are in `files`/`directories`, with
-    /// nothing left out. The cleaner may remove each as one unit.
+    /// Carpetas cuyo contenido completo está en `files`/`directories`, sin
+    /// dejar nada fuera. El limpiador puede retirar cada una como una unidad.
     pub whole_dirs: Vec<PathBuf>,
     pub skipped: Vec<(PathBuf, String)>,
     pub security_violations: Vec<String>,
@@ -38,33 +40,45 @@ pub struct ScanResult {
 }
 
 impl ScanResult {
+    /// Inicializa el estado y las dependencias de este componente para gestionar los resultados
+    /// de análisis y limpieza.
     pub fn new() -> Self {
         Self::default()
     }
 
+    /// Añade un archivo al resultado y contabiliza su tamaño para mantener el total del
+    /// análisis.
     pub fn add_file(&mut self, entry: FileEntry) {
         self.total_size += entry.size;
         self.file_count += 1;
         self.files.push(entry);
     }
 
+    /// Registra un directorio candidato para conservar su participación en el resultado de
+    /// limpieza.
     pub fn add_directory(&mut self, entry: FileEntry) {
         self.dir_count += 1;
         self.directories.push(entry);
     }
 
+    /// Registra un objetivo omitido y su motivo para explicar por qué no se procesó.
     pub fn add_skipped(&mut self, path: PathBuf, reason: impl Into<String>) {
         self.skipped.push((path, reason.into()));
     }
 
+    /// Registra una infracción de seguridad para impedir que pase inadvertida en el resultado.
     pub fn add_security_violation(&mut self, violation: impl Into<String>) {
         self.security_violations.push(violation.into());
     }
 
+    /// Acumula un error del análisis para informar de los problemas sin perder los resultados
+    /// válidos.
     pub fn add_error(&mut self, error: impl Into<String>) {
         self.errors.push(error.into());
     }
 
+    /// Combina resultados, conserva la cancelación y evita duplicar rutas o sus tamaños para
+    /// mantener los totales coherentes.
     pub fn merge(&mut self, other: ScanResult) {
         let mut seen_files: std::collections::HashSet<PathBuf> =
             self.files.iter().map(|entry| entry.path.clone()).collect();
@@ -95,15 +109,17 @@ impl ScanResult {
         self.cancelled |= other.cancelled;
     }
 
+    /// Comprueba si hubo rechazos de seguridad para adaptar la revisión del resultado.
     pub fn has_security_violations(&self) -> bool {
         !self.security_violations.is_empty()
     }
 
+    /// Comprueba si no hay objetivos para evitar ofrecer una limpieza sin contenido.
     pub fn is_empty(&self) -> bool {
         self.files.is_empty() && self.directories.is_empty()
     }
 
-    /// Forget cleaned paths without reading the disk again.
+    /// Retira los elementos limpiados y conserva los fallidos para reflejar el resultado real.
     pub fn remove_cleaned(&mut self, cleaned_paths: &HashSet<PathBuf>) {
         let remains = |entry: &FileEntry| {
             !entry
@@ -120,6 +136,7 @@ impl ScanResult {
         self.total_size = self.files.iter().map(|entry| entry.size).sum();
     }
 
+    /// Formatea el tamaño total para mostrar el espacio analizado de forma legible.
     pub fn formatted_size(&self) -> String {
         bytesize::ByteSize(self.total_size).to_string()
     }
@@ -146,7 +163,7 @@ pub enum CleanError {
     InUse(PathBuf),
 }
 
-/// Identity captured before a successful move to the trash.
+/// Identidad capturada antes de una migración exitosa a la papelera.
 #[derive(Debug, Clone)]
 pub struct TrashedFile {
     pub path: PathBuf,
@@ -159,63 +176,77 @@ pub struct CleanResult {
     pub deleted_files: Vec<PathBuf>,
     pub deleted_directories: Vec<PathBuf>,
     pub bytes_freed: u64,
-    /// Sizes of successful file removals, reused for local inventory updates.
+    /// Tamaños de las eliminaciones de archivos exitosas, reutilizados para actualizar el
+    /// inventario local.
     pub removed_sizes: Vec<(PathBuf, u64)>,
     pub failed: Vec<(PathBuf, String)>,
     pub skipped: Vec<(PathBuf, String)>,
     pub cancelled: bool,
     pub blocked_reason: Option<String>,
-    /// Files whose contents were overwritten before deletion.
+    /// Archivos cuyo contenido se sobrescribió antes de eliminarlos.
     pub files_overwritten: usize,
-    /// Files moved to the trash instead of being deleted.
+    /// Archivos movidos a la papelera en lugar de eliminarse.
     pub files_trashed: usize,
-    /// Original paths and sizes of successful moves, for precise trash deletion.
+    /// Rutas y tamaños originales de las migraciones exitosas, para borrar con precisión en la
+    /// papelera.
     pub trashed_files: Vec<TrashedFile>,
-    /// Files deleted for good because there were too many for the trash.
+    /// Archivos eliminados definitivamente porque eran demasiados para la papelera.
     pub files_too_many_for_trash: usize,
 }
 
 impl CleanResult {
+    /// Inicializa el estado y las dependencias de este componente para gestionar los resultados
+    /// de análisis y limpieza.
     pub fn new() -> Self {
         Self::default()
     }
 
+    /// Registra un archivo eliminado y sus bytes para informar del trabajo completado.
     pub fn add_deleted_file(&mut self, path: PathBuf, size: u64) {
         self.bytes_freed += size;
         self.removed_sizes.push((path.clone(), size));
         self.deleted_files.push(path);
     }
 
+    /// Registra un directorio eliminado para mantener el inventario de rutas retiradas.
     pub fn add_deleted_directory(&mut self, path: PathBuf) {
         self.deleted_directories.push(path);
     }
 
+    /// Registra un fallo individual para conservar sus detalles en el informe de limpieza.
     pub fn add_failed(&mut self, path: PathBuf, reason: impl Into<String>) {
         self.failed.push((path, reason.into()));
     }
 
+    /// Registra un objetivo omitido y su motivo para explicar por qué no se procesó.
     pub fn add_skipped(&mut self, path: PathBuf, reason: impl Into<String>) {
         self.skipped.push((path, reason.into()));
     }
 
+    /// Cuenta los archivos retirados correctamente para resumir el resultado de limpieza.
     pub fn files_deleted_count(&self) -> usize {
         self.deleted_files.len()
     }
 
+    /// Cuenta los objetivos fallidos para advertir de resultados parciales.
     pub fn failed_count(&self) -> usize {
         self.failed.len()
     }
 
+    /// Construye un resultado bloqueado con su motivo para comunicar que no se autorizó la
+    /// limpieza.
     pub fn blocked(&mut self, reason: impl Into<String>) {
         self.blocked_reason = Some(reason.into());
     }
 
+    /// Consulta si la operación fue bloqueada para distinguirla de una limpieza ejecutada.
     #[cfg(test)]
     pub fn is_blocked(&self) -> bool {
         self.blocked_reason.is_some()
     }
 
-    /// Add a second cleanup's outcome to this one.
+    /// Combina resultados, conserva la cancelación y evita duplicar rutas o sus tamaños para
+    /// mantener los totales coherentes.
     pub fn merge(&mut self, other: CleanResult) {
         self.deleted_files.extend(other.deleted_files);
         self.removed_sizes.extend(other.removed_sizes);
@@ -233,6 +264,7 @@ impl CleanResult {
         self.files_too_many_for_trash += other.files_too_many_for_trash;
     }
 
+    /// Formatea los bytes liberados para presentar un resumen legible de la limpieza.
     pub fn formatted_bytes_freed(&self) -> String {
         bytesize::ByteSize(self.bytes_freed).to_string()
     }
@@ -242,6 +274,7 @@ impl CleanResult {
 mod tests {
     use super::*;
 
+    /// Verifica que combinar resultados no duplica rutas ni sus tamaños.
     #[test]
     fn merge_deduplicates_paths_and_totals() {
         let path = PathBuf::from("/tmp/magnifico-test/cache.bin");
@@ -258,6 +291,7 @@ mod tests {
         assert_eq!(first.files.len(), 1);
     }
 
+    /// Verifica que la cancelación se conserva al combinar resultados.
     #[test]
     fn merge_propagates_cancellation() {
         let mut first = ScanResult::new();

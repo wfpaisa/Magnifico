@@ -1,6 +1,7 @@
-//! Dashboard card that splits a scan into categories: one coloured bar for
-//! what can be freed, then a row per category with a safety label, a plain
-//! explanation and its size. Clicking a row opens the category's details.
+//! Tarjeta del panel que divide un análisis en categorías: una barra de colores para
+//! lo que se puede liberar y, después, una fila por categoría con su etiqueta de
+//! seguridad, una explicación sencilla y su tamaño. Al pulsar una fila se abren los
+//! detalles de la categoría.
 
 use crate::i18n::{tr, tr_args};
 use crate::models::{Safety, ScanCategory, ScanResult};
@@ -13,7 +14,7 @@ use std::rc::Rc;
 
 pub type CategoryResults = Vec<(ScanCategory, ScanResult)>;
 
-/// Bar segments: share of the total and RGB colour.
+/// Segmentos de la barra: proporción del total y color RGB.
 type Segments = Rc<RefCell<Vec<(f64, (f64, f64, f64))>>>;
 
 #[derive(Clone)]
@@ -25,15 +26,17 @@ pub struct ScanOverview {
     segments: Segments,
     list: gtk4::ListBox,
     on_open: Rc<dyn Fn(ScanCategory)>,
-    /// Keep the safety labels and sizes in straight columns.
+    /// Mantiene las etiquetas de seguridad y los tamaños en columnas alineadas.
     pill_column: gtk4::SizeGroup,
     size_column: gtk4::SizeGroup,
-    /// Scan animation: running flag and sweep position (0..1, loops).
+    /// Animación de análisis: indicador de actividad y posición del barrido (0..1, en bucle).
     scanning: Rc<Cell<bool>>,
     phase: Rc<Cell<f64>>,
 }
 
 impl ScanOverview {
+    /// Inicializa el estado y las dependencias de este componente para gestionar el resumen del
+    /// análisis.
     pub fn new(on_open: impl Fn(ScanCategory) + 'static) -> Self {
         let root = gtk4::Frame::new(None);
         root.add_css_class("dashboard-section");
@@ -66,7 +69,7 @@ impl ScanOverview {
             let radius = h / 2.0;
             rounded_rect(cr, 0.0, 0.0, w, h, radius);
             cr.clip();
-            // Neutral track that reads on light and dark backgrounds.
+            // Carril neutro legible sobre fondos claros y oscuros.
             cr.set_source_rgba(0.5, 0.5, 0.5, 0.25);
             let _ = cr.paint();
             if draw_scanning.get() {
@@ -110,12 +113,13 @@ impl ScanOverview {
         overview
     }
 
+    /// Devuelve el contenedor visual para integrar este componente en la interfaz.
     pub fn widget(&self) -> &gtk4::Frame {
         &self.root
     }
 
-    /// Animated "looking for files" state: a coloured sweep runs along the
-    /// bar and every category shows a spinner until results arrive.
+    /// Activa la presentación de análisis para indicar que el inventario aún se está
+    /// calculando.
     pub fn show_scanning(&self) {
         self.headline.set_text(&tr("Looking for files…"));
         self.subline
@@ -136,17 +140,19 @@ impl ScanOverview {
             let now = clock.frame_time();
             let first = *start.get().get_or_insert(now);
             start.set(Some(first));
-            // One sweep every 1.6 seconds.
+            // Un barrido cada 1,6 segundos.
             phase.set(((now - first) as f64 / 1_600_000.0).fract());
             bar.queue_draw();
             glib::ControlFlow::Continue
         });
     }
 
+    /// Consulta el estado de análisis para coordinar sus indicadores y acciones.
     pub fn is_scanning(&self) -> bool {
         self.scanning.get()
     }
 
+    /// Muestra el estado inicial cuando todavía no hay resultados para revisar.
     pub fn show_placeholder(&self, text: &str) {
         self.scanning.set(false);
         self.headline.set_text(text);
@@ -158,6 +164,8 @@ impl ScanOverview {
         self.rebuild_rows(&[], false);
     }
 
+    /// Aplica los resultados del análisis para actualizar categorías, tamaños e indicadores de
+    /// seguridad.
     pub fn set_results(&self, results: &CategoryResults) {
         self.scanning.set(false);
         let total: u64 = results.iter().map(|(_, r)| r.total_size).sum();
@@ -190,14 +198,15 @@ impl ScanOverview {
         self.rebuild_rows(results, false);
     }
 
+    /// Reconstruye las categorías del resumen para reflejar el resultado vigente.
     fn rebuild_rows(&self, results: &[(ScanCategory, ScanResult)], scanning: bool) {
         while let Some(child) = self.list.first_child() {
             self.list.remove(&child);
         }
         for category in ScanCategory::ALL {
             let result = results.iter().find(|(c, _)| *c == category).map(|(_, r)| r);
-            // Once results are in, hide categories that are turned off or found
-            // nothing: an empty row only raises the question "why zero?".
+            // Cuando hay resultados, oculta las categorías desactivadas o sin
+            // hallazgos: una fila vacía solo plantea la pregunta de "¿por qué cero?".
             if !results.is_empty() && result.is_none_or(|r| r.total_size == 0 && r.is_empty()) {
                 continue;
             }
@@ -206,6 +215,8 @@ impl ScanOverview {
         }
     }
 
+    /// Construye una fila de categoría con su tamaño y estado para permitir revisar el
+    /// análisis.
     fn category_row(
         &self,
         category: ScanCategory,
@@ -238,8 +249,8 @@ impl ScanOverview {
 
         let pill_cell = gtk4::Box::new(gtk4::Orientation::Horizontal, 0);
         let pill = safety_pill(category.safety());
-        // Never expand: an expanding suffix steals space from the title and
-        // shifts the column differently on every row.
+        // Nunca expandir: un sufijo expansivo roba espacio al título y
+        // desplaza la columna de forma distinta en cada fila.
         pill.set_halign(gtk4::Align::Start);
         pill_cell.set_hexpand(false);
         pill_cell.append(&pill);
@@ -287,6 +298,7 @@ impl ScanOverview {
     }
 }
 
+/// Construye el distintivo de seguridad para explicar el nivel de precaución de la categoría.
 pub fn safety_pill(safety: Safety) -> gtk4::Label {
     let (text, class) = match safety {
         Safety::Safe => ("Safe to clean", "safety-safe"),
@@ -299,14 +311,16 @@ pub fn safety_pill(safety: Safety) -> gtk4::Label {
     pill
 }
 
+/// Formatea los bytes del resumen en unidades legibles para facilitar su comparación.
 pub fn format_size(bytes: u64) -> String {
     bytesize::ByteSize(bytes).to_string()
 }
 
-/// A soft band of the category colours sliding left to right.
+/// Dibuja la animación de barrido para comunicar que el análisis sigue activo.
 fn draw_sweep(cr: &gtk4::cairo::Context, w: f64, h: f64, phase: f64) {
     let band = (w * 0.35).max(60.0);
-    // Ease in and out so the band speeds up mid-way, like GNOME's progress.
+    // Suaviza la entrada y la salida para que la banda se acelere a mitad de recorrido,
+    // como el progreso de GNOME.
     let eased = 0.5 - (phase * std::f64::consts::PI).cos() / 2.0;
     let x = -band + eased * (w + band);
     let gradient = gtk4::cairo::LinearGradient::new(x, 0.0, x + band, 0.0);
@@ -324,6 +338,7 @@ fn draw_sweep(cr: &gtk4::cairo::Context, w: f64, h: f64, phase: f64) {
     let _ = cr.fill();
 }
 
+/// Traza un rectángulo con esquinas redondeadas para dibujar los indicadores de la interfaz.
 fn rounded_rect(cr: &gtk4::cairo::Context, x: f64, y: f64, w: f64, h: f64, r: f64) {
     use std::f64::consts::{FRAC_PI_2, PI};
     cr.new_sub_path();

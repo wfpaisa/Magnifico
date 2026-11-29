@@ -1,4 +1,5 @@
-//! One shared budget for disk scans, including rule previews and the analyzer.
+//! Un presupuesto compartido para los análisis de disco, incluidas las vistas previas de
+//! reglas y el analizador.
 use std::sync::{Condvar, Mutex};
 
 struct Limiter {
@@ -6,12 +7,16 @@ struct Limiter {
     ready: Condvar,
 }
 impl Limiter {
+    /// Inicializa el estado y las dependencias de este componente para gestionar el presupuesto
+    /// de análisis simultáneos.
     const fn new() -> Self {
         Self {
             active: Mutex::new(0),
             ready: Condvar::new(),
         }
     }
+    /// Espera un permiso del presupuesto compartido para limitar a dos los análisis de disco
+    /// simultáneos; se usa en trabajadores, nunca en GTK.
     fn acquire(&self) -> Permit<'_> {
         let mut active = self.active.lock().unwrap();
         while *active >= 2 {
@@ -23,13 +28,16 @@ impl Limiter {
 }
 pub struct Permit<'a>(&'a Limiter);
 impl Drop for Permit<'_> {
+    /// Devuelve el permiso al presupuesto compartido para que otro análisis pueda continuar,
+    /// incluso tras un desenrollado por error.
     fn drop(&mut self) {
         *self.0.active.lock().unwrap() -= 1;
         self.0.ready.notify_one();
     }
 }
 static SCANS: Limiter = Limiter::new();
-/// Acquire only on workers, never on GTK. Nested scanner helpers share the permit.
+/// Espera un permiso del presupuesto compartido para limitar a dos los análisis de disco
+/// simultáneos; se usa en trabajadores, nunca en GTK.
 pub fn acquire() -> Permit<'static> {
     SCANS.acquire()
 }
@@ -41,6 +49,8 @@ mod tests {
         atomic::{AtomicUsize, Ordering},
         Arc, Barrier,
     };
+    /// Verifica que solo dos análisis se ejecutan simultáneamente y los permisos se liberan
+    /// incluso al desenrollar un error.
     #[test]
     fn at_most_two_scans_run_and_unwinding_releases_permits() {
         let limiter = Arc::new(Limiter::new());

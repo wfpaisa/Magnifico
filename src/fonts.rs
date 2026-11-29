@@ -1,4 +1,4 @@
-//! Bundled typeface (National Park, SIL Open Font License, see data/fonts/OFL.txt).
+//! Tipografía integrada (National Park, SIL Open Font License, ver data/fonts/OFL.txt).
 
 use std::ffi::{c_char, c_int, c_void, CString};
 use std::os::unix::ffi::OsStrExt;
@@ -9,11 +9,13 @@ const NATIONAL_PARK: &[u8] = include_bytes!("../data/fonts/NationalPark.ttf");
 
 #[link(name = "fontconfig")]
 extern "C" {
+    /// Declara la llamada de Fontconfig para registrar la fuente integrada en el proceso sin
+    /// modificar las fuentes del sistema.
     fn FcConfigAppFontAddFile(config: *mut c_void, file: *const c_char) -> c_int;
 }
 
-/// Fontconfig needs a file, so the embedded font is kept in the user's
-/// data folder and rewritten only when the bundled copy changes.
+/// Mantiene una copia de la fuente integrada en disco porque Fontconfig necesita una ruta; solo
+/// la reescribe si cambia.
 fn stable_copy(dir: &Path) -> Option<PathBuf> {
     let path = dir.join("NationalPark.ttf");
     if std::fs::read(&path).ok().as_deref() != Some(NATIONAL_PARK) {
@@ -25,8 +27,8 @@ fn stable_copy(dir: &Path) -> Option<PathBuf> {
     Some(path)
 }
 
-/// Make National Park available to this process. Call before GTK creates its font
-/// map; if it fails the theme's font is used instead.
+/// Registra National Park antes de crear el mapa de fuentes de GTK; permite usar la fuente del
+/// tema si falla.
 pub fn register() -> bool {
     let dir = glib::user_data_dir().join("magnifico").join("fonts");
     let Some(path) = stable_copy(&dir) else {
@@ -36,8 +38,8 @@ pub fn register() -> bool {
     let Ok(file) = CString::new(path.as_os_str().as_bytes()) else {
         return false;
     };
-    // SAFETY: a null config means fontconfig's current one; `file` is a
-    // valid NUL-terminated path that outlives the call.
+    // SAFETY: una configuración nula significa la actual de fontconfig; `file` es
+    // una ruta válida terminada en NUL que sobrevive a la llamada.
     let added = unsafe { FcConfigAppFontAddFile(std::ptr::null_mut(), file.as_ptr()) } != 0;
     if !added {
         tracing::warn!("Could not register the bundled font");
@@ -49,6 +51,8 @@ pub fn register() -> bool {
 mod tests {
     use super::*;
 
+    /// Verifica que la copia de la fuente coincide con el recurso y no se reescribe
+    /// innecesariamente.
     #[test]
     fn stable_copy_writes_once_and_matches_the_bundle() {
         let dir = tempfile::tempdir().unwrap();

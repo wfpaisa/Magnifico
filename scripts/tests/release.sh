@@ -48,6 +48,7 @@ printf '#!/usr/bin/env bash\nexit 89\n' > "$TEST_DIR/scripts/package-rpm.sh"
 chmod +x "$TEST_DIR/bin/"* "$TEST_DIR/scripts/package-rpm.sh"
 export PATH="$TEST_DIR/bin:$PATH"
 export LOCAL_TAG=1 FAKE_COMMITS=0 FAKE_DIRTY=0 REMOTE=1 HEAD_SHA=base REMOTE_SHA=base
+# Restaura los metadatos y el estado simulado para aislar cada escenario de publicación.
 reset_fixture() {
     printf '[package]\nname = "magnifico"\nversion = "1.0.1"\n' > "$TEST_DIR/Cargo.toml"
     printf 'version = "1.0.1"\n' > "$TEST_DIR/Cargo.lock"
@@ -55,6 +56,7 @@ reset_fixture() {
     printf '<component>\n  <releases>\n  </releases>\n</component>\n' > "$TEST_DIR/data/io.github.wfpaisa.Magnifico.metainfo.xml"
     rm -f "$TEST_DIR/actions" "$TEST_DIR/.fake-staged" "$TEST_DIR/.fake-committed"
 }
+# Ejecuta la publicación simulada y comprueba su código de salida para detectar decisiones incorrectas.
 run() {
     local expected=$1 status=0
     shift
@@ -65,6 +67,7 @@ run() {
         exit 1
     fi
 }
+# Comprueba la versión propuesta para validar el cálculo de publicación en cada escenario.
 proposed() { grep -q "^Proposed version: $1$" "$TEST_DIR/output"; }
 reset_fixture
 LOCAL_TAG=0 REMOTE=0

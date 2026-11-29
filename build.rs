@@ -1,6 +1,8 @@
 use std::fmt::Write as _;
 use std::path::Path;
 
+/// Compila los recursos GResource y genera el índice de iconos para incorporarlos al
+/// ejecutable.
 fn main() {
     glib_build_tools::compile_resources(
         &["data"],
@@ -10,7 +12,8 @@ fn main() {
     embedded_icons();
 }
 
-/// Embed line icons without relying on the desktop icon theme.
+/// Genera una función que resuelve los SVG integrados para no depender del tema de iconos
+/// instalado.
 fn embedded_icons() {
     let mut code = String::from(
         "pub fn embedded_svg(name: &str) -> Option<&'static str> {\n    match name {\n",

@@ -1,7 +1,7 @@
 // Adapted from Purge DeletionProgress.swift (MIT, © 2026 Jithin Sabu).
 // See THIRD_PARTY_LICENSES.md.
-//! Full-window progress while a cleanup runs: one big number counting up to
-//! the total and a thin progress bar.
+//! Progreso a ventana completa mientras se ejecuta una limpieza: una cifra grande que
+//! cuenta hasta el total y una barra de progreso fina.
 
 use super::dialogs;
 use super::scan_overview::format_size;
@@ -22,14 +22,16 @@ pub struct CleanProgressWindow {
 }
 
 impl CleanProgressWindow {
+    /// Presenta el progreso de la limpieza para informar del trabajo activo y sus resultados
+    /// parciales.
     pub fn show(
         parent: Option<&gtk4::Window>,
         total_bytes: u64,
         total_files: usize,
         progress: Arc<CleanProgress>,
     ) -> Self {
-        // In the main window there is no progress screen: the page stays
-        // where it is and the map animates the result.
+        // En la ventana principal no hay pantalla de progreso: la página se queda
+        // donde está y el mapa anima el resultado.
         if let Some(main) = parent.and_then(|p| p.downcast_ref::<super::MainWindow>()) {
             main.begin_cleaning();
             return Self {
@@ -100,6 +102,7 @@ impl CleanProgressWindow {
         }
     }
 
+    /// Cierra la vista de progreso al finalizar para devolver el control a la página de origen.
     pub fn close(mut self) {
         if let Some(timer) = self.timer.take() {
             timer.remove();

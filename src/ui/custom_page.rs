@@ -28,6 +28,8 @@ mod imp {
     }
 
     impl ObjectImpl for CustomPage {
+        /// Completa la inicialización del objeto GTK y conecta su interfaz después de
+        /// construirlo.
         fn constructed(&self) {
             self.parent_constructed();
         }
@@ -43,6 +45,8 @@ glib::wrapper! {
 }
 
 impl CustomPage {
+    /// Inicializa el estado y las dependencias de este componente para gestionar la gestión de
+    /// reglas personalizadas.
     pub fn new(storage: Arc<Storage>) -> Self {
         let page: Self = glib::Object::builder()
             .property("orientation", gtk4::Orientation::Vertical)
@@ -54,8 +58,9 @@ impl CustomPage {
         page
     }
 
+    /// Construye los controles y conecta sus acciones para que la página pueda usarse.
     fn setup_ui(&self) {
-        // Content box with margins - matching Network Manager settings page
+        // Caja de contenido con márgenes - siguiendo la página de ajustes del gestor de red
         let content = gtk4::Box::builder()
             .orientation(gtk4::Orientation::Vertical)
             .spacing(24)
@@ -67,19 +72,21 @@ impl CustomPage {
             .build();
         self.append(&content);
 
-        // Header
+        // Cabecera
         let header = self.create_header();
         content.append(&header);
 
-        // Add button
+        // Botón de añadir
         let add_button = self.create_add_button();
         content.append(&add_button);
 
-        // Rules list
+        // Lista de reglas
         let rules_group = self.create_rules_list();
         content.append(&rules_group);
     }
 
+    /// Construye la cabecera de reglas personalizadas para identificar la sección y explicar su
+    /// uso.
     fn create_header(&self) -> gtk4::Widget {
         let header_box = gtk4::Box::new(gtk4::Orientation::Vertical, 8);
 
@@ -111,6 +118,7 @@ impl CustomPage {
         header_box.upcast()
     }
 
+    /// Construye el botón de creación para iniciar el alta de una regla personalizada.
     fn create_add_button(&self) -> gtk4::Widget {
         let button_box = gtk4::Box::new(gtk4::Orientation::Horizontal, 0);
         button_box.set_halign(gtk4::Align::Start);
@@ -133,6 +141,8 @@ impl CustomPage {
         button_box.upcast()
     }
 
+    /// Construye la lista de reglas para permitir revisar y gestionar los objetivos del
+    /// usuario.
     fn create_rules_list(&self) -> gtk4::Widget {
         let storage = self.imp().storage.borrow().as_ref().unwrap().clone();
         let rules = storage.get_custom_rules();
@@ -158,11 +168,13 @@ impl CustomPage {
         group.upcast()
     }
 
+    /// Presenta una regla con sus acciones para permitir modificar su participación o
+    /// eliminarla.
     fn create_rule_row(&self, rule: &CustomRule) -> adw::ExpanderRow {
         let storage = self.imp().storage.borrow().as_ref().unwrap().clone();
 
         let expander = adw::ExpanderRow::new();
-        // Names and paths are user text, not Pango markup ("Cache & Temp").
+        // Los nombres y las rutas son texto de usuario, no marcado Pango ("Cache & Temp").
         expander.set_use_markup(false);
         expander.set_title(&rule.name);
 
@@ -245,7 +257,7 @@ impl CustomPage {
         delete_row.add_suffix(&delete_button);
         expander.add_row(&delete_row);
 
-        // Details rows
+        // Filas de detalles
         let mode_row = adw::ActionRow::new();
         mode_row.set_title("Deletion Mode");
         mode_row.set_subtitle(rule.deletion_mode.description());
@@ -285,9 +297,10 @@ impl CustomPage {
         expander
     }
 
+    /// Abre el formulario de creación para recoger la ruta y las opciones de la regla.
     fn show_add_dialog(&self) {
         let parent_window = self.root().and_then(|r| r.downcast::<gtk4::Window>().ok());
-        // An in-window dialog: a separate toplevel crashed GTK on Wayland.
+        // Un diálogo dentro de la ventana: un toplevel separado provocaba fallos de GTK en Wayland.
         let form_window = adw::Dialog::builder()
             .title(crate::i18n::tr("Add Custom Rule"))
             .content_width(580)
@@ -318,14 +331,14 @@ impl CustomPage {
         content.set_margin_start(18);
         content.set_margin_end(18);
 
-        // Name entry
+        // Campo de nombre
         let name_group = adw::PreferencesGroup::new();
         let name_entry = adw::EntryRow::new();
         name_entry.set_title("Rule Name");
         name_group.add(&name_entry);
         content.append(&name_group);
 
-        // Path entry
+        // Campo de ruta
         let path_group = adw::PreferencesGroup::new();
         let path_entry = adw::EntryRow::new();
         path_entry.set_title("Directory Path");
@@ -368,7 +381,7 @@ impl CustomPage {
         path_group.add(&path_entry);
         content.append(&path_group);
 
-        // Optional subfolder search (e.g., "target" or "target/debug")
+        // Búsqueda opcional de subcarpetas (p. ej., "target" o "target/debug")
         let search_group = adw::PreferencesGroup::new();
         search_group.set_description(Some(
             "Leave empty to clean this exact path. When set, every matching subfolder is cleaned instead \u{2014} use a name like \"target\" or a relative path like \"target/debug\".",
@@ -388,8 +401,8 @@ impl CustomPage {
         cargo_row.set_activatable_widget(Some(&cargo_switch));
         search_group.add(&cargo_row);
 
-        // Turning the filter on with an empty search fills in the usual
-        // Cargo folder name and whole-folder deletion.
+        // Al activar el filtro con una búsqueda vacía se rellena el nombre habitual
+        // de la carpeta de Cargo y el borrado de la carpeta completa.
         let search_entry_for_cargo = search_entry.clone();
         cargo_switch.connect_active_notify(move |sw| {
             if sw.is_active() && search_entry_for_cargo.text().trim().is_empty() {
@@ -398,7 +411,7 @@ impl CustomPage {
         });
         content.append(&search_group);
 
-        // Deletion mode
+        // Modo de borrado
         let mode_group = adw::PreferencesGroup::new();
         mode_group.set_title("Deletion Mode");
 
@@ -457,7 +470,7 @@ impl CustomPage {
             let name = name_entry_for_add.text().to_string();
             let path = path_entry.text().to_string();
             let search_name = search_entry.text().trim().to_string();
-            // The Cargo filter only means something for a subfolder search.
+            // El filtro de Cargo solo tiene sentido en una búsqueda de subcarpetas.
             let cargo_only = cargo_switch.is_active() && !search_name.is_empty();
             let mode = if files_and_dirs.is_active() {
                 DeletionMode::FilesAndDirectories
@@ -531,6 +544,7 @@ impl CustomPage {
         name_entry.grab_focus();
     }
 
+    /// Expande la notación de carpeta personal para resolver la ruta elegida por el usuario.
     fn expand_custom_path(path: &str) -> Option<PathBuf> {
         if let Some(relative) = path.strip_prefix("~/") {
             dirs::home_dir().map(|home| home.join(relative))
@@ -541,6 +555,7 @@ impl CustomPage {
         }
     }
 
+    /// Abrevia la ruta para mostrarla de forma reconocible en la lista de reglas.
     fn display_custom_path(path: &std::path::Path) -> String {
         if let Some(home) = dirs::home_dir() {
             if path == home {
@@ -553,6 +568,8 @@ impl CustomPage {
         path.display().to_string()
     }
 
+    /// Reconoce ubicaciones habituales de limpieza para distinguirlas de rutas que exigen más
+    /// cautela.
     fn is_conventional_cleanup_path(path: &std::path::Path) -> bool {
         dirs::cache_dir()
             .into_iter()
@@ -561,8 +578,8 @@ impl CustomPage {
             .any(|base| path.starts_with(&base) && path != base.as_path())
     }
 
-    /// Route a validated rule either straight to storage (conventional
-    /// cache/temp locations) or through the high-risk confirmation dialog.
+    /// Prepara la creación de la regla y sus comprobaciones para validar el objetivo antes de
+    /// guardarlo.
     #[allow(clippy::too_many_arguments)]
     fn queue_rule_creation(
         &self,
@@ -581,9 +598,8 @@ impl CustomPage {
         }
     }
 
-    /// Run the subfolder search once and preview every match before the
-    /// rule is saved. The rule keeps rescanning on each cleanup run, so
-    /// folders created later are still picked up.
+    /// Busca y presenta las coincidencias antes de guardar la regla para revisar su alcance;
+    /// cada limpieza vuelve a buscar e incluye carpetas creadas después.
     #[allow(clippy::too_many_arguments)]
     fn show_search_preview(
         &self,
@@ -611,8 +627,8 @@ impl CustomPage {
             return;
         }
 
-        // Searching a large folder such as the home directory can take a
-        // while, so walk it off the UI thread.
+        // Buscar en una carpeta grande como el directorio personal puede tardar
+        // un rato, así que el recorrido se hace fuera del hilo de la UI.
         let (sender, receiver) = async_channel::bounded::<Vec<PathBuf>>(1);
         let search_root = root.clone();
         let pattern = search_name.clone();
@@ -720,6 +736,8 @@ impl CustomPage {
         });
     }
 
+    /// Solicita una confirmación explícita cuando la regla apunta a una ubicación de mayor
+    /// riesgo.
     fn confirm_high_risk_rule(
         &self,
         window: Option<&gtk4::Window>,
@@ -772,6 +790,8 @@ impl CustomPage {
         dialog.present();
     }
 
+    /// Persiste la regla validada y actualiza la lista para incorporar el nuevo objetivo de
+    /// limpieza.
     fn add_rule(
         &self,
         name: String,
@@ -793,10 +813,12 @@ impl CustomPage {
             tracing::warn!("Failed to add custom rule: {}", e);
         }
 
-        // Refresh UI
+        // Refresca la UI
         self.refresh();
     }
 
+    /// Retira la regla de la configuración y actualiza la lista para dejar de ofrecer ese
+    /// objetivo.
     fn delete_rule(&self, rule_id: uuid::Uuid) {
         let storage = self.imp().storage.borrow().as_ref().unwrap().clone();
 
@@ -806,12 +828,14 @@ impl CustomPage {
             tracing::warn!("Failed to delete custom rule: {}", e);
         }
 
-        // Refresh UI
+        // Refresca la UI
         self.refresh();
     }
 
+    /// Actualiza la vista con el estado disponible para mantener la información mostrada al
+    /// día.
     fn refresh(&self) {
-        // Simple refresh: rebuild the whole page
+        // Refresco simple: reconstruir la página entera
         while let Some(child) = self.first_child() {
             self.remove(&child);
         }

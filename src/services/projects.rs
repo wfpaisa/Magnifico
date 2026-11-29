@@ -1,9 +1,9 @@
-//! Find the dependency and build folders (node_modules, target, .venv…) of
-//! projects nobody has worked on for a while. They are rebuilt the next time
-//! the project is built, so they are dead weight until then.
+//! Encuentra las carpetas de dependencias y compilación (node_modules, target, .venv…) de
+//! proyectos en los que nadie ha trabajado durante un tiempo. Se regeneran la próxima vez
+//! que se compile el proyecto, así que son peso muerto hasta entonces.
 //!
-//! The idea follows Purge's inactive-project scan (MIT); the detection rules
-//! here are written for Linux toolchains.
+//! La idea sigue el análisis de proyectos inactivos de Purge (MIT); las reglas de
+//! detección de aquí están escritas para cadenas de herramientas de Linux.
 
 use std::collections::HashSet;
 use std::fs;
@@ -12,16 +12,17 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, SystemTime};
 use walkdir::WalkDir;
 
-/// How deep below a search folder projects are looked for.
+/// Profundidad máxima bajo una carpeta de búsqueda donde se buscan proyectos.
 const MAX_SEARCH_DEPTH: usize = 8;
-/// How deep inside a project its own files are checked for recent changes.
+/// Profundidad máxima dentro de un proyecto donde se comprueban sus propios archivos en
+/// busca de cambios recientes.
 const MAX_ACTIVITY_DEPTH: usize = 6;
-/// A project with more files than this is treated as active rather than
-/// guessed at: better to keep a folder than to delete one in use.
+/// Un proyecto con más archivos que esto se trata como activo en lugar de
+/// adivinarlo: mejor conservar una carpeta que borrar una en uso.
 const MAX_ACTIVITY_ENTRIES: usize = 50_000;
 
-/// One kind of project: files that mark its root, and the folders its tools
-/// regenerate.
+/// Un tipo de proyecto: los archivos que marcan su raíz y las carpetas que sus
+/// herramientas regeneran.
 struct ProjectKind {
     markers: &'static [&'static str],
     artifacts: &'static [Artifact],
@@ -29,15 +30,19 @@ struct ProjectKind {
 
 struct Artifact {
     name: &'static str,
-    /// A file that must exist inside, so a hand-made folder that happens to
-    /// share the name is never taken for a build folder.
+    /// Un archivo que debe existir dentro, para que una carpeta hecha a mano que
+    /// casualmente comparta el nombre nunca se tome por una carpeta de compilación.
     proof: Option<&'static [&'static str]>,
 }
 
+/// Prepara una búsqueda de proyectos de cualquier antigüedad para comprobar su inventario en
+/// las pruebas.
 const fn any(name: &'static str) -> Artifact {
     Artifact { name, proof: None }
 }
 
+/// Prepara un proyecto con evidencia de compilación para comprobar la detección de artefactos
+/// en las pruebas.
 const fn proven(name: &'static str, proof: &'static [&'static str]) -> Artifact {
     Artifact {
         name,
@@ -123,18 +128,18 @@ const KINDS: &[ProjectKind] = &[
     },
 ];
 
-/// Git files that change when someone commits, checks out or fetches.
+/// Archivos de Git que cambian cuando alguien confirma, cambia de rama o descarga.
 const GIT_ACTIVITY_FILES: &[&str] = &["HEAD", "index", "FETCH_HEAD", "ORIG_HEAD", "logs/HEAD"];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InactiveProject {
     pub root: PathBuf,
-    /// Regenerable folders found in the project, never symlinks.
+    /// Carpetas regenerables encontradas en el proyecto, nunca enlaces simbólicos.
     pub artifacts: Vec<PathBuf>,
 }
 
-/// Projects under `search_roots` with nothing changed for at least
-/// `min_age`, and no running program working inside them (`busy_paths`).
+/// Localiza artefactos de proyectos inactivos para ofrecer espacio recuperable sin incluir
+/// proyectos en uso.
 pub fn find_inactive_projects(
     search_roots: &[PathBuf],
     min_age: Duration,
@@ -152,20 +157,21 @@ pub fn find_inactive_projects(
         .collect()
 }
 
-/// A project with build folders, whatever its age.
+/// Un proyecto con carpetas de compilación, sea cual sea su antigüedad.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Project {
     pub root: PathBuf,
-    /// Regenerable folders found in the project, never symlinks.
+    /// Carpetas regenerables encontradas en el proyecto, nunca enlaces simbólicos.
     pub artifacts: Vec<PathBuf>,
-    /// Something in the project changed within the `recent` window: the user
-    /// is probably working on it, so it starts pinned.
+    /// Algo del proyecto cambió dentro de la ventana `recent`: probablemente
+    /// el usuario está trabajando en él, así que empieza fijado.
     pub recently_changed: bool,
-    /// A running program has a file open or its working folder inside.
+    /// Un programa en ejecución tiene un archivo abierto o su carpeta de trabajo dentro.
     pub busy: bool,
 }
 
-/// Every project under `search_roots` that has build or dependency folders.
+/// Busca proyectos bajo las raíces configuradas para construir el inventario de artefactos
+/// revisables.
 pub fn find_projects(
     search_roots: &[PathBuf],
     recent: Duration,
@@ -189,7 +195,7 @@ pub fn find_projects(
     found
 }
 
-/// Folders under `search_roots` that are project roots with build folders.
+/// Identifica directorios de proyectos para limitar el análisis a ubicaciones reconocibles.
 fn project_dirs(
     search_roots: &[PathBuf],
     skip: &HashSet<&str>,
@@ -225,19 +231,22 @@ fn project_dirs(
     found
 }
 
+/// Reúne los nombres de artefactos admitidos para mantener consistente la detección entre
+/// tecnologías.
 fn all_artifact_names() -> impl Iterator<Item = &'static str> {
     KINDS
         .iter()
         .flat_map(|kind| kind.artifacts.iter().map(|artifact| artifact.name))
 }
 
+/// Detecta entradas ocultas para aplicar la política de recorrido de proyectos.
 fn is_hidden(path: &Path) -> bool {
     path.file_name()
         .map(|name| name.to_string_lossy().starts_with('.'))
         .unwrap_or(false)
 }
 
-/// Build folders present in `dir` if it is the root of a known project.
+/// Reconoce las carpetas generadas de un proyecto para separarlas de sus fuentes.
 fn project_artifacts(dir: &Path) -> Vec<PathBuf> {
     let mut artifacts = Vec::new();
     for kind in KINDS {
@@ -246,7 +255,7 @@ fn project_artifacts(dir: &Path) -> Vec<PathBuf> {
         }
         for artifact in kind.artifacts {
             let path = dir.join(artifact.name);
-            // symlink_metadata: a link to a folder elsewhere is not ours.
+            // symlink_metadata: un enlace a una carpeta en otra parte no es nuestro.
             let Ok(meta) = fs::symlink_metadata(&path) else {
                 continue;
             };
@@ -264,9 +273,8 @@ fn project_artifacts(dir: &Path) -> Vec<PathBuf> {
     artifacts
 }
 
-/// True when no source file, folder or git state in the project changed
-/// after `cutoff`. Build folders are left out: building updates them
-/// without anyone working on the project.
+/// Evalúa si el proyecto carece de actividad desde el límite indicado para decidir su
+/// clasificación.
 fn is_inactive_since(project: &Path, cutoff: SystemTime, skip: &HashSet<&str>) -> bool {
     let recent = |path: &Path| {
         fs::symlink_metadata(path)
@@ -314,6 +322,8 @@ mod tests {
 
     const DAY: Duration = Duration::from_secs(24 * 60 * 60);
 
+    /// Examina las fechas del árbol para valorar la actividad sin confundir los artefactos con
+    /// cambios de fuentes.
     fn age_tree(path: &Path, when: SystemTime) {
         for entry in WalkDir::new(path)
             .contents_first(true)
@@ -332,6 +342,8 @@ mod tests {
         }
     }
 
+    /// Comprueba las señales de un proyecto Node para identificar sus dependencias
+    /// regenerables.
     fn node_project(parent: &Path, name: &str) -> PathBuf {
         let root = parent.join(name);
         fs::create_dir_all(root.join("node_modules/left-pad")).unwrap();
@@ -341,6 +353,7 @@ mod tests {
         root
     }
 
+    /// Prepara una búsqueda de prueba para comprobar la detección de proyectos temporales.
     fn find(roots: &[PathBuf], busy: &[PathBuf]) -> Vec<InactiveProject> {
         find_inactive_projects(
             roots,
@@ -351,6 +364,7 @@ mod tests {
         )
     }
 
+    /// Verifica que los proyectos antiguos se detectan y los recientes se conservan.
     #[test]
     fn finds_old_projects_and_leaves_recent_ones() {
         let dir = TempDir::new().unwrap();
@@ -370,6 +384,7 @@ mod tests {
         );
     }
 
+    /// Verifica que una compilación reciente no equivale a cambios recientes en las fuentes.
     #[test]
     fn a_recent_build_does_not_make_a_project_active() {
         let dir = TempDir::new().unwrap();
@@ -380,6 +395,7 @@ mod tests {
         assert_eq!(find(&[dir.path().to_path_buf()], &[]).len(), 1);
     }
 
+    /// Verifica que una confirmación Git reciente mantiene el proyecto fuera de los inactivos.
     #[test]
     fn a_recent_git_commit_keeps_the_project() {
         let dir = TempDir::new().unwrap();
@@ -397,6 +413,7 @@ mod tests {
         assert!(find(&[dir.path().to_path_buf()], &[]).is_empty());
     }
 
+    /// Verifica que se excluyen proyectos utilizados por procesos activos.
     #[test]
     fn skips_projects_a_program_is_working_in() {
         let dir = TempDir::new().unwrap();
@@ -407,6 +424,8 @@ mod tests {
         assert!(find(&[dir.path().to_path_buf()], &busy).is_empty());
     }
 
+    /// Verifica que una carpeta target necesita evidencia de compilación antes de ofrecerse
+    /// como artefacto.
     #[test]
     fn needs_proof_before_taking_a_target_folder() {
         let dir = TempDir::new().unwrap();
@@ -422,6 +441,8 @@ mod tests {
         assert_eq!(found[0].artifacts, vec![project.join("target")]);
     }
 
+    /// Verifica que el inventario incluye proyectos de todas las edades y distingue los
+    /// recientes.
     #[test]
     fn lists_projects_of_any_age_and_marks_recent_ones() {
         let dir = TempDir::new().unwrap();
@@ -443,6 +464,7 @@ mod tests {
         assert!(found[1].recently_changed);
     }
 
+    /// Verifica que el recorrido no sigue enlaces a carpetas de compilación.
     #[test]
     fn never_follows_a_symlinked_build_folder() {
         let dir = TempDir::new().unwrap();

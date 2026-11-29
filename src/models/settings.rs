@@ -9,17 +9,18 @@ pub struct AppSettings {
     pub scheduled_cleanup_enabled: bool,
     #[serde(default)]
     pub scheduled_cleanup_day: ScheduleDay,
-    /// Multi-day schedule. `None` means this settings file predates the
-    /// multi-select UI and should fall back to `scheduled_cleanup_day`.
+    /// Programación de varios días. `None` significa que este archivo de ajustes es anterior
+    /// a la interfaz de selección múltiple y debe recurrir a `scheduled_cleanup_day`.
     #[serde(default)]
     pub scheduled_cleanup_days: Option<Vec<ScheduleDay>>,
     #[serde(default = "default_scheduled_cleanup_hour")]
     pub scheduled_cleanup_hour: u8,
     #[serde(default)]
     pub scheduled_cleanup_minute: u8,
-    /// When the last scheduled cleanup started, or when the schedule was
-    /// last changed. A slot that passed after this instant is still due, so
-    /// cleanups missed while the computer was off or asleep run later.
+    /// Cuándo empezó la última limpieza programada, o cuándo se cambió la
+    /// programación por última vez. Un turno posterior a este instante sigue
+    /// pendiente, así que las limpiezas perdidas mientras el equipo estaba
+    /// apagado o suspendido se ejecutan más tarde.
     #[serde(default)]
     pub last_scheduled_cleanup: Option<DateTime<Utc>>,
     #[serde(default)]
@@ -29,37 +30,37 @@ pub struct AppSettings {
     #[serde(default = "default_log_retention_days")]
     pub log_retention_days: u32,
     pub max_files_per_operation: usize,
-    /// Maximum in bytes
+    /// Máximo en bytes
     pub max_size_per_operation: u64,
     pub follow_symlinks: bool,
     pub verbose_logging: bool,
     pub color_scheme: ColorScheme,
     #[serde(default)]
     pub language: AppLanguage,
-    /// How cleanup removes files.
+    /// Cómo elimina archivos la limpieza.
     #[serde(default)]
     pub removal_method: RemovalMethod,
-    /// Overwrite browser cookies, history and sessions before deleting them,
-    /// whatever the deletion mode.
+    /// Sobrescribe cookies, historial y sesiones del navegador antes de borrarlos,
+    /// sea cual sea el modo de eliminación.
     #[serde(default = "default_secure_browser_data")]
     pub secure_browser_data: bool,
-    /// Main window width and height the user left it at, if any.
+    /// Ancho y alto de la ventana principal con los que la dejó el usuario, si los hay.
     #[serde(default)]
     pub window_size: Option<(i32, i32)>,
-    /// Look for build folders of projects left untouched (dashboard scan).
+    /// Busca carpetas de compilación de proyectos abandonados (análisis del panel).
     #[serde(default = "default_true")]
     pub inactive_projects_enabled: bool,
-    /// Days without changes before a project counts as inactive.
+    /// Días sin cambios para que un proyecto cuente como inactivo.
     #[serde(default = "default_inactive_project_days")]
     pub inactive_project_days: u32,
-    /// Projects changed within this many days start pinned on the cleanup
-    /// screen: shown, but never picked for you.
+    /// Los proyectos cambiados dentro de estos días empiezan fijados en la pantalla
+    /// de limpieza: se muestran, pero nunca se eligen por ti.
     #[serde(default = "default_pin_recent_days")]
     pub pin_recent_days: u32,
-    /// Folders searched for projects.
+    /// Carpetas donde se buscan proyectos.
     #[serde(default = "default_project_folders")]
     pub project_folders: Vec<PathBuf>,
-    /// Blur the desktop behind the sidebar (GTK 4.24 on GNOME 51 or newer).
+    /// Desenfoca el escritorio detrás de la barra lateral (GTK 4.24 en GNOME 51 o superior).
     #[serde(default = "default_true")]
     pub window_blur: bool,
     #[serde(default = "default_true")]
@@ -68,19 +69,21 @@ pub struct AppSettings {
     pub review_deleted_apps: bool,
 }
 
-/// How cleanup removes the files it selected.
+/// Cómo elimina la limpieza los archivos que seleccionó.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub enum RemovalMethod {
-    /// Unlink the file (fast; the data stays on disk until reused).
+    /// Desenlaza el archivo (rápido; los datos quedan en disco hasta que se reutilicen).
     Permanent,
-    /// Move files to the trash so they can be restored.
+    /// Mueve los archivos a la papelera para poder restaurarlos.
     Trash,
-    /// Overwrite every file with random data, then unlink it.
+    /// Sobrescribe cada archivo con datos aleatorios y luego lo desenlaza.
     #[default]
     Secure,
 }
 
 impl RemovalMethod {
+    /// Convierte la variante a su posición en preferencias para sincronizar el modelo con el
+    /// selector de la interfaz.
     pub const fn settings_index(self) -> u32 {
         match self {
             Self::Permanent => 0,
@@ -89,6 +92,8 @@ impl RemovalMethod {
         }
     }
 
+    /// Recupera la variante desde el selector de preferencias y usa un respaldo para índices
+    /// desconocidos.
     pub const fn from_settings_index(index: u32) -> Self {
         match index {
             1 => Self::Trash,
@@ -120,10 +125,14 @@ pub enum AppLanguage {
 }
 
 impl AppLanguage {
+    /// Convierte la variante a su posición en preferencias para sincronizar el modelo con el
+    /// selector de la interfaz.
     pub const fn settings_index(self) -> u32 {
         self as u32
     }
 
+    /// Recupera la variante desde el selector de preferencias y usa un respaldo para índices
+    /// desconocidos.
     pub const fn from_settings_index(index: u32) -> Self {
         match index {
             1 => Self::English,
@@ -151,6 +160,7 @@ pub enum ScheduleDay {
 }
 
 impl ScheduleDay {
+    /// Proporciona el nombre legible del elemento para mostrarlo en la interfaz.
     pub fn display_name(self) -> &'static str {
         match self {
             Self::EveryDay => "Every day",
@@ -164,6 +174,7 @@ impl ScheduleDay {
         }
     }
 
+    /// Enumera los días de la semana para construir las opciones de programación.
     pub fn weekdays() -> &'static [Self] {
         &[
             Self::Monday,
@@ -176,6 +187,7 @@ impl ScheduleDay {
         ]
     }
 
+    /// Comprueba la coincidencia del día para decidir si pertenece a la programación elegida.
     pub fn matches(self, weekday: chrono::Weekday) -> bool {
         match self {
             Self::EveryDay => true,
@@ -191,12 +203,15 @@ impl ScheduleDay {
 }
 
 impl AppSettings {
-    /// Upper bounds for the safety limits exposed in the Settings page.
-    /// Large disks are common now, so the data limit goes to 32 TiB rather
-    /// than the old 1 TiB ceiling that blocked cleaning full multi-TB disks.
+    /// Límites superiores de las restricciones de seguridad expuestas en la página de
+    /// ajustes. Los discos grandes son habituales ahora, así que el límite de datos sube
+    /// a 32 TiB en lugar del antiguo techo de 1 TiB que impedía limpiar discos completos
+    /// de varios TB.
     pub const MAX_FILES_PER_OPERATION_LIMIT: usize = 100_000_000;
     pub const MAX_SIZE_PER_OPERATION_LIMIT: u64 = 32 * 1024u64.pow(4);
 
+    /// Resuelve los días activos y conserva compatibilidad con la antigua preferencia de un
+    /// solo día.
     pub fn effective_scheduled_cleanup_days(&self) -> Vec<ScheduleDay> {
         if let Some(saved_days) = self.scheduled_cleanup_days.as_ref() {
             if saved_days.contains(&ScheduleDay::EveryDay) {
@@ -220,6 +235,7 @@ impl AppSettings {
         }
     }
 
+    /// Guarda los días seleccionados para aplicar una programación semanal con varias fechas.
     pub fn set_scheduled_cleanup_days(&mut self, days: Vec<ScheduleDay>) {
         let selected: Vec<_> = ScheduleDay::weekdays()
             .iter()
@@ -238,15 +254,15 @@ impl AppSettings {
         self.scheduled_cleanup_days = Some(selected);
     }
 
-    /// Restart the catch-up window after the schedule is enabled or edited,
-    /// so a change never triggers a cleanup for a slot that already passed.
+    /// Reinicia la referencia de programación para no recuperar turnos anteriores al cambio de
+    /// horario.
     pub fn mark_schedule_changed(&mut self) {
         self.last_scheduled_cleanup = Some(Utc::now());
     }
 
-    /// The most recent scheduled slot at or before `now`, in `now`'s time
-    /// zone. Days whose local time does not exist, such as a daylight saving
-    /// gap, are skipped.
+    /// Busca el turno más reciente en la zona horaria del momento indicado y omite horas
+    /// locales inexistentes, como los saltos de horario de verano, para resolver la
+    /// programación correctamente.
     pub fn latest_scheduled_slot<Tz: TimeZone>(&self, now: &DateTime<Tz>) -> Option<DateTime<Tz>> {
         let today = now.date_naive();
         (0..=7).find_map(|days_back| {
@@ -266,8 +282,8 @@ impl AppSettings {
         })
     }
 
-    /// Whether a scheduled cleanup is due: the schedule is on and a slot has
-    /// passed since the last run. Several missed slots still mean one run.
+    /// Comprueba si hay un turno posterior a la referencia y aún no ejecutado para recuperar
+    /// una limpieza pendiente una sola vez.
     pub fn scheduled_cleanup_due<Tz: TimeZone>(&self, now: &DateTime<Tz>) -> bool {
         if !self.scheduled_cleanup_enabled {
             return false;
@@ -280,19 +296,21 @@ impl AppSettings {
         slot.with_timezone(&Utc) > last_run
     }
 
+    /// Comprueba si el momento indicado coincide con el horario configurado para decidir cuándo
+    /// corresponde limpiar.
     pub fn scheduled_cleanup_matches(&self, weekday: chrono::Weekday) -> bool {
         self.effective_scheduled_cleanup_days()
             .iter()
             .any(|day| day.matches(weekday))
     }
 
-    /// Clamp safety limits to sensible bounds.
+    /// Acota los valores de configuración para impedir límites o horarios fuera de rango.
     pub fn clamp_values(&mut self) {
         self.max_files_per_operation = self
             .max_files_per_operation
             .clamp(100, Self::MAX_FILES_PER_OPERATION_LIMIT);
-        // Directory symlink traversal was removed because it can escape the
-        // scanned cleanup root through an intermediate path component.
+        // El recorrido de enlaces simbólicos de directorios se retiró porque puede escapar
+        // de la raíz de limpieza analizada a través de un componente intermedio de la ruta.
         self.follow_symlinks = false;
         self.max_size_per_operation = self
             .max_size_per_operation
@@ -306,6 +324,8 @@ impl AppSettings {
 }
 
 impl Default for AppSettings {
+    /// Construye los valores iniciales de este tipo para disponer de una configuración de
+    /// referencia en las preferencias.
     fn default() -> Self {
         Self {
             last_cleanup: None,
@@ -338,30 +358,44 @@ impl Default for AppSettings {
     }
 }
 
+/// Proporciona la hora inicial de programación para cargar configuraciones que aún no incluyen
+/// ese campo.
 const fn default_scheduled_cleanup_hour() -> u8 {
     3
 }
 
+/// Proporciona la retención inicial de registros para mantener compatible la carga de
+/// configuraciones anteriores.
 const fn default_log_retention_days() -> u32 {
     30
 }
 
+/// Activa por defecto la protección de datos del navegador al cargar configuraciones que no
+/// incluyen esa preferencia.
 const fn default_secure_browser_data() -> bool {
     true
 }
 
+/// Proporciona un valor afirmativo de respaldo para inicializar opciones ausentes en
+/// configuraciones anteriores.
 const fn default_true() -> bool {
     true
 }
 
+/// Proporciona el plazo inicial de inactividad para evaluar proyectos cuando no hay una
+/// preferencia guardada.
 const fn default_inactive_project_days() -> u32 {
     90
 }
 
+/// Proporciona el plazo de protección de proyectos recientes para no seleccionarlos
+/// automáticamente.
 const fn default_pin_recent_days() -> u32 {
     7
 }
 
+/// Proporciona raíces habituales de proyectos para iniciar la búsqueda con ubicaciones
+/// conocidas.
 fn default_project_folders() -> Vec<PathBuf> {
     dirs::home_dir().into_iter().collect()
 }
@@ -370,6 +404,7 @@ fn default_project_folders() -> Vec<PathBuf> {
 mod tests {
     use super::*;
 
+    /// Verifica que los ajustes se acotan a los rangos admitidos.
     #[test]
     fn test_clamp_values() {
         let mut settings = AppSettings {
@@ -378,19 +413,19 @@ mod tests {
             ..Default::default()
         };
 
-        // Values within bounds should not change
+        // Los valores dentro de los límites no deberían cambiar
         settings.clamp_values();
         assert_eq!(settings.max_files_per_operation, 5000);
         assert_eq!(settings.max_size_per_operation, 5 * 1024 * 1024 * 1024);
 
-        // Values below minimum should be clamped up
+        // Los valores por debajo del mínimo deberían ajustarse al alza
         settings.max_files_per_operation = 50;
         settings.max_size_per_operation = 1024;
         settings.clamp_values();
         assert_eq!(settings.max_files_per_operation, 100);
         assert_eq!(settings.max_size_per_operation, 1024 * 1024);
 
-        // Values above maximum should be clamped down
+        // Los valores por encima del máximo deberían ajustarse a la baja
         settings.max_files_per_operation = AppSettings::MAX_FILES_PER_OPERATION_LIMIT + 1;
         settings.max_size_per_operation = AppSettings::MAX_SIZE_PER_OPERATION_LIMIT + 1;
         settings.clamp_values();
@@ -412,6 +447,7 @@ mod tests {
         assert_eq!(settings.log_retention_days, 1);
     }
 
+    /// Verifica que las preferencias antiguas reciben valores iniciales de programación.
     #[test]
     fn older_settings_gain_schedule_defaults() {
         let mut value = serde_json::to_value(AppSettings::default()).unwrap();
@@ -443,6 +479,7 @@ mod tests {
         assert_eq!(settings.last_scheduled_cleanup, None);
     }
 
+    /// Verifica que las opciones retiradas no impiden cargar configuraciones antiguas.
     #[test]
     fn retired_settings_are_ignored_when_loading_older_json() {
         for enabled in [false, true] {
@@ -470,12 +507,15 @@ mod tests {
         }
     }
 
+    /// Construye una fecha de prueba para comprobar la programación con momentos reproducibles.
     fn at(day: u32, hour: u32, minute: u32) -> DateTime<Utc> {
-        // October 2026: the 12th is a Monday.
+        // Octubre de 2026: el día 12 es lunes.
         Utc.with_ymd_and_hms(2026, 10, day, hour, minute, 0)
             .unwrap()
     }
 
+    /// Prepara una programación diaria de prueba para comprobar la recuperación de turnos
+    /// pendientes.
     fn daily_at_three() -> AppSettings {
         AppSettings {
             scheduled_cleanup_enabled: true,
@@ -485,15 +525,17 @@ mod tests {
         }
     }
 
+    /// Verifica que un turno de limpieza perdido puede ejecutarse después.
     #[test]
     fn a_missed_slot_is_caught_up_later() {
         let mut settings = daily_at_three();
         settings.last_scheduled_cleanup = Some(at(12, 3, 0));
 
-        // Asleep at 03:00 on Tuesday, opened at 09:00.
+        // Suspendido a las 03:00 del martes, abierto a las 09:00.
         assert!(settings.scheduled_cleanup_due(&at(13, 9, 0)));
     }
 
+    /// Verifica que un turno ya ejecutado no vuelve a disparar la limpieza.
     #[test]
     fn a_slot_that_already_ran_is_not_repeated() {
         let mut settings = daily_at_three();
@@ -504,6 +546,7 @@ mod tests {
         assert!(settings.scheduled_cleanup_due(&at(14, 3, 0)));
     }
 
+    /// Verifica que varios turnos perdidos generan una única ejecución pendiente.
     #[test]
     fn several_missed_slots_mean_one_due_run() {
         let mut settings = daily_at_three();
@@ -514,12 +557,13 @@ mod tests {
         assert!(settings.scheduled_cleanup_due(&now));
     }
 
+    /// Verifica que la programación semanal encuentra el último turno previsto.
     #[test]
     fn weekly_schedule_finds_last_weeks_slot() {
         let mut settings = daily_at_three();
         settings.set_scheduled_cleanup_days(vec![ScheduleDay::Wednesday]);
 
-        // Sunday the 18th: the latest Wednesday slot is the 14th.
+        // Domingo 18: el último turno de miércoles es el 14.
         let now = at(18, 12, 0);
         assert_eq!(now.weekday(), chrono::Weekday::Sun);
         assert_eq!(settings.latest_scheduled_slot(&now), Some(at(14, 3, 0)));
@@ -530,6 +574,8 @@ mod tests {
         assert!(settings.scheduled_cleanup_due(&now));
     }
 
+    /// Verifica que no se programa una ejecución sin referencia previa o con la opción
+    /// deshabilitada.
     #[test]
     fn nothing_is_due_without_a_baseline_or_when_disabled() {
         let mut settings = daily_at_three();
@@ -540,6 +586,7 @@ mod tests {
         assert!(!settings.scheduled_cleanup_due(&at(13, 9, 0)));
     }
 
+    /// Verifica que cambiar el horario reinicia la referencia de recuperación de turnos.
     #[test]
     fn changing_the_schedule_restarts_the_catch_up_window() {
         let mut settings = daily_at_three();
@@ -550,6 +597,7 @@ mod tests {
         assert!(!settings.scheduled_cleanup_due(&now));
     }
 
+    /// Verifica que la programación de un día solo coincide con ese día de la semana.
     #[test]
     fn schedule_day_matches_only_the_selected_weekday() {
         assert!(ScheduleDay::EveryDay.matches(chrono::Weekday::Sun));
@@ -557,6 +605,7 @@ mod tests {
         assert!(!ScheduleDay::Wednesday.matches(chrono::Weekday::Thu));
     }
 
+    /// Verifica que la programación de varios días reconoce cada día elegido.
     #[test]
     fn multi_day_schedule_matches_each_selected_weekday() {
         let mut settings = AppSettings::default();
@@ -572,6 +621,7 @@ mod tests {
         assert!(!settings.scheduled_cleanup_matches(chrono::Weekday::Tue));
     }
 
+    /// Verifica que las configuraciones antiguas de un solo día conservan su programación.
     #[test]
     fn legacy_single_day_schedule_is_preserved() {
         let mut value = serde_json::to_value(AppSettings::default()).unwrap();

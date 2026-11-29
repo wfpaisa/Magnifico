@@ -65,6 +65,8 @@ struct Inner {
     dirty: Cell<bool>,
 }
 impl LargeFilesPage {
+    /// Inicializa el estado y las dependencias de este componente para gestionar la revisión de
+    /// archivos grandes.
     pub fn new(store: ReviewScanStore) -> Self {
         let widget = gtk4::Box::new(gtk4::Orientation::Vertical, 18);
         widget.add_css_class("pc-review-page");
@@ -210,9 +212,12 @@ impl LargeFilesPage {
         page.sync_store();
         page
     }
+    /// Devuelve el contenedor visual para integrar este componente en la interfaz.
     pub fn widget(&self) -> &gtk4::Box {
         &self.0.widget
     }
+    /// Obtiene el inventario de este componente para ofrecer elementos que el usuario pueda
+    /// revisar.
     fn scan(&self) {
         if self.0.busy.get() {
             return;
@@ -221,6 +226,8 @@ impl LargeFilesPage {
             .store
             .request_large(LIMITS[self.0.minimum.selected() as usize], true);
     }
+    /// Sincroniza la página con el inventario compartido para reutilizar los resultados del
+    /// análisis.
     fn sync_store(&self) {
         if let Some(index) = LIMITS.iter().position(|n| *n == self.0.store.minimum()) {
             self.0.syncing.set(true);
@@ -248,6 +255,7 @@ impl LargeFilesPage {
             self.update();
         }
     }
+    /// Filtra los elementos que corresponden a la búsqueda y a las opciones de la vista.
     fn visible(&self, kind: Option<usize>) -> Vec<FoundFile> {
         let query = self.0.search.text().to_lowercase();
         let days = AGES[self.0.age.selected() as usize];
@@ -270,6 +278,8 @@ impl LargeFilesPage {
             .cloned()
             .collect()
     }
+    /// Reconstruye la presentación a partir del estado actual para reflejar los datos
+    /// disponibles.
     fn render(&self) {
         if !self.0.widget.is_mapped() {
             return;
@@ -323,6 +333,7 @@ impl LargeFilesPage {
         }
         self.render_rows();
     }
+    /// Regenera las filas visibles para reflejar los filtros y la selección actuales.
     fn render_rows(&self) {
         while let Some(c) = self.0.list.first_child() {
             self.0.list.remove(&c);
@@ -437,6 +448,7 @@ impl LargeFilesPage {
         });
         self.update();
     }
+    /// Actualiza el estado y sus indicadores para reflejar los cambios del usuario.
     fn update(&self) {
         let p = &self.0;
         let busy = p.busy.get() || p.store.loading(Kind::LargeFiles);
@@ -483,6 +495,7 @@ impl LargeFilesPage {
             ));
         }
     }
+    /// Presenta la confirmación de la selección antes de iniciar la operación solicitada.
     fn confirm(&self) {
         let files: Vec<_> = self
             .visible(None)
@@ -567,6 +580,7 @@ impl LargeFilesPage {
         );
     }
 }
+/// Obtiene la categoría del archivo para aplicar los filtros de la lista de elementos grandes.
 fn category(file: &FoundFile) -> usize {
     if file
         .path
@@ -584,6 +598,7 @@ fn category(file: &FoundFile) -> usize {
         _ => 7,
     }
 }
+/// Presenta la fecha de uso disponible para ayudar a valorar si conviene conservar el elemento.
 fn last_used(time: Option<SystemTime>) -> String {
     let Some(days) = time
         .and_then(|t| SystemTime::now().duration_since(t).ok())

@@ -1,5 +1,5 @@
-//! Settings group for the project scan: on or off, how recent a change
-//! pins a project, and which folders hold projects.
+//! Grupo de ajustes para el análisis de proyectos: activado o desactivado, con cuánta
+//! antigüedad un cambio fija un proyecto y qué carpetas contienen proyectos.
 
 use crate::i18n::tr;
 use crate::storage::Storage;
@@ -13,7 +13,7 @@ use std::path::Path;
 use std::rc::Rc;
 use std::sync::Arc;
 
-/// Choices for "Pin projects changed in the last", in days. 0 turns it off.
+/// Opciones para «Fijar los proyectos cambiados en los últimos», en días. 0 lo desactiva.
 const AGES: [(u32, &str); 6] = [
     (0, "Off"),
     (1, "1 day"),
@@ -23,9 +23,11 @@ const AGES: [(u32, &str); 6] = [
     (30, "1 month"),
 ];
 
-/// Redraws the folder rows after a change.
+/// Redibuja las filas de carpetas tras un cambio.
 type Refresh = Rc<dyn Fn()>;
 
+/// Construye los controles de búsqueda de proyectos para permitir configurar sus carpetas y
+/// antigüedad.
 pub fn build(storage: Arc<Storage>) -> gtk4::Widget {
     let settings = storage.get_settings();
 
@@ -94,7 +96,7 @@ pub fn build(storage: Arc<Storage>) -> gtk4::Widget {
                 let folder = folder.clone();
                 remove.connect_clicked(move |_| {
                     update(&storage, |s| s.project_folders.retain(|f| *f != folder));
-                    // After the click is done: the refresh removes this button.
+                    // Cuando termina el clic: el refresco elimina este botón.
                     if let Some(refresh) = refresh.borrow().clone() {
                         glib::idle_add_local_once(move || refresh());
                     }
@@ -170,13 +172,15 @@ pub fn build(storage: Arc<Storage>) -> gtk4::Widget {
     group.upcast()
 }
 
+/// Aplica los cambios de opciones de proyectos al almacenamiento para usarlos en el siguiente
+/// análisis.
 fn update(storage: &Storage, change: impl FnOnce(&mut crate::models::AppSettings)) {
     if let Err(error) = storage.update_settings(change) {
         tracing::warn!("Failed to update inactive project settings: {error}");
     }
 }
 
-/// `~/code` instead of `/home/name/code`.
+/// Abrevia la carpeta personal para mostrar de forma legible las raíces de búsqueda.
 fn display_path(path: &Path) -> String {
     match dirs::home_dir() {
         Some(home) if path == home => tr("Home folder"),

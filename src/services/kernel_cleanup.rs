@@ -1,63 +1,63 @@
-//! Removal of superseded kernel packages.
+//! Retirada de paquetes de núcleo sustituidos.
 //!
-//! This deliberately never shells out to a blanket `autoremove`. Generic
-//! autoremove takes out *every* package nothing currently depends on, which on
-//! a real system routinely includes things the user installed as a dependency
-//! and now uses directly — and it has no concept of "keep N kernels". Instead
-//! each supported package manager is asked to list its installed kernels, the
-//! list is filtered here, and only explicit package names are ever handed to a
-//! privileged removal command.
+//! Esto nunca ejecuta un `autoremove` indiscriminado, y lo hace a propósito. El
+//! autoremove genérico retira *todos* los paquetes de los que nada depende
+//! actualmente, lo que en un sistema real suele incluir cosas que el usuario
+//! instaló como dependencia y ahora usa directamente — y no tiene concepto de
+//! "conservar N núcleos". En su lugar se pide a cada gestor de paquetes admitido
+//! que liste sus núcleos instalados, la lista se filtra aquí, y solo nombres de
+//! paquetes explícitos se entregan jamás a una orden de retirada privilegiada.
 //!
-//! Two kernels are protected unconditionally, regardless of the keep count:
-//!   * the running kernel (`uname -r`), so the machine stays bootable;
-//!   * the newest installed kernel, which is what the next boot will use after
-//!     an upgrade that has not been rebooted into yet.
+//! Dos núcleos están protegidos sin condiciones, sea cual sea el número a conservar:
+//!   * el núcleo en ejecución (`uname -r`), para que la máquina siga arrancable;
+//!   * el núcleo instalado más nuevo, que es el que usará el próximo arranque tras
+//!     una actualización en la que aún no se ha reiniciado.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-/// The package manager that owns kernel packages on this system.
+/// El gestor de paquetes que posee los paquetes de núcleo en este sistema.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum KernelManager {
-    /// Fedora, RHEL and derivatives.
+    /// Fedora, RHEL y derivados.
     Dnf,
-    /// Debian, Ubuntu and derivatives.
+    /// Debian, Ubuntu y derivados.
     Apt,
-    /// Arch and derivatives — only ever one kernel per package, nothing to prune.
+    /// Arch y derivados: solo hay un núcleo por paquete, nada que podar.
     Pacman,
     /// openSUSE.
     Zypper,
 }
 
-/// One installed kernel, grouped by its version rather than by package: a single
-/// Fedora kernel is spread over `kernel`, `kernel-core`, `kernel-modules` and
-/// friends, and they must be removed together.
+/// Un núcleo instalado, agrupado por su versión en lugar de por paquete: un solo
+/// núcleo de Fedora se reparte entre `kernel`, `kernel-core`, `kernel-modules` y
+/// demás, y deben retirarse juntos.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InstalledKernel {
-    /// Kernel version as the package manager reports it, e.g. `6.8.5-301.fc40.x86_64`.
+    /// Versión del núcleo tal como la informa el gestor de paquetes, p. ej. `6.8.5-301.fc40.x86_64`.
     pub version: String,
-    /// Every package belonging to this version, in removal order.
+    /// Cada paquete perteneciente a esta versión, en orden de retirada.
     pub packages: Vec<String>,
-    /// True when this is the kernel currently booted.
+    /// Verdadero cuando este es el núcleo arrancado actualmente.
     pub running: bool,
 }
 
-/// What a cleanup would do, for display before anything is executed.
+/// Qué haría una limpieza, para mostrarlo antes de ejecutar nada.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct KernelPlan {
     pub manager: KernelManager,
-    /// Kernels that would be removed, oldest first.
+    /// Núcleos que se retirarían, del más viejo al más nuevo.
     pub removable: Vec<InstalledKernel>,
-    /// Kernels that stay, newest first: the running one, the newest one, and
-    /// however many the keep count preserves.
+    /// Núcleos que se conservan, del más nuevo al más viejo: el en ejecución, el más
+    /// nuevo y cuantos preserve el número a conservar.
     pub retained: Vec<InstalledKernel>,
-    /// Why nothing can be removed, when `removable` is empty.
+    /// Por qué no puede retirarse nada, cuando `removable` está vacío.
     pub note: Option<String>,
 }
 
 impl KernelPlan {
-    /// Every package name that would be passed to the removal command.
+    /// Reúne los paquetes de una versión de núcleo para tratarlos como una unidad de retirada.
     pub fn packages(&self) -> Vec<String> {
         self.removable
             .iter()
@@ -65,7 +65,8 @@ impl KernelPlan {
             .collect()
     }
 
-    /// A human-readable summary for the confirmation dialog.
+    /// Resume el plan de núcleos para explicar qué versiones se conservarán y cuáles se
+    /// retirarían.
     pub fn summary(&self) -> String {
         if let Some(note) = &self.note {
             return note.clone();
@@ -98,6 +99,7 @@ impl KernelPlan {
     }
 }
 
+/// Localiza un gestor disponible para consultar o retirar paquetes de núcleos.
 fn find_command(command: &str) -> Option<PathBuf> {
     ["/usr/bin", "/bin", "/usr/sbin", "/sbin"]
         .iter()
@@ -105,9 +107,8 @@ fn find_command(command: &str) -> Option<PathBuf> {
         .find(|path| path.is_file())
 }
 
-/// Which package manager owns kernels here. `pacman` is checked before the
-/// rpm-based managers because Arch derivatives sometimes ship `rpm` as a plain
-/// utility without using it for package management.
+/// Identifica el gestor de núcleos y comprueba pacman antes que RPM para no confundir una
+/// utilidad RPM instalada en Arch con su gestor de paquetes.
 pub fn detect_manager() -> Option<KernelManager> {
     if find_command("pacman").is_some() {
         return Some(KernelManager::Pacman);
@@ -124,7 +125,7 @@ pub fn detect_manager() -> Option<KernelManager> {
     None
 }
 
-/// The running kernel release, e.g. `6.8.5-301.fc40.x86_64`.
+/// Obtiene la versión del núcleo en ejecución para excluirla siempre de la retirada.
 fn running_release() -> String {
     Command::new("uname")
         .arg("-r")
@@ -135,9 +136,8 @@ fn running_release() -> String {
         .unwrap_or_default()
 }
 
-/// Compare two kernel version strings by their numeric components, so
-/// `6.10.0` sorts above `6.9.0` instead of below it as a plain string compare
-/// would. Non-numeric separators are ignored; trailing text breaks ties.
+/// Compara los componentes numéricos de versiones para ordenar núcleos sin depender del orden
+/// lexicográfico.
 pub fn compare_versions(a: &str, b: &str) -> std::cmp::Ordering {
     let nums = |s: &str| -> Vec<u64> {
         s.split(|c: char| !c.is_ascii_digit())
@@ -157,17 +157,14 @@ pub fn compare_versions(a: &str, b: &str) -> std::cmp::Ordering {
     a.cmp(b)
 }
 
-/// Split installed kernels into what to remove and what to keep.
-///
-/// `keep` counts kernel *versions* to preserve, newest first. The running
-/// kernel and the newest kernel are always retained on top of that, so a keep
-/// count of 1 on a machine booted into an older kernel still preserves two.
+/// Conserva las versiones más recientes según el límite y siempre mantiene el núcleo activo y
+/// el más nuevo para no comprometer el arranque.
 pub fn plan_removal(
     manager: KernelManager,
     mut kernels: Vec<InstalledKernel>,
     keep: u32,
 ) -> KernelPlan {
-    // Newest first.
+    // Del más nuevo al más viejo.
     kernels.sort_by(|a, b| compare_versions(&b.version, &a.version));
 
     if manager == KernelManager::Pacman {
@@ -188,8 +185,8 @@ pub fn plan_removal(
     let mut retained = Vec::new();
 
     for (index, kernel) in kernels.into_iter().enumerate() {
-        // index 0 is the newest kernel and is always protected, as is whichever
-        // kernel is currently booted.
+        // el índice 0 es el núcleo más nuevo y siempre está protegido, igual que
+        // el núcleo arrancado actualmente.
         let protected = index == 0 || kernel.running || index < keep;
         if protected {
             retained.push(kernel);
@@ -198,7 +195,8 @@ pub fn plan_removal(
         }
     }
 
-    // Oldest first, so removal output reads chronologically.
+    // Del más viejo al más nuevo, para que la salida de la retirada se lea en orden
+    // cronológico.
     removable.reverse();
 
     let note = if removable.is_empty() {
@@ -219,15 +217,8 @@ pub fn plan_removal(
     }
 }
 
-/// Parse `rpm -q --qf '%{NAME} %{VERSION}-%{RELEASE}.%{ARCH}\n'` output into
-/// kernels grouped by version.
-///
-/// The caller feeds this the result of querying `installonlypkg(kernel)` and
-/// `installonlypkg(kernel-module)`, which is rpm's own marker for "a package the
-/// system keeps several versions of". Matching on a `kernel-` name prefix
-/// instead pulls in packages that merely start with the word: on Fedora,
-/// `kernel-srpm-macros` is a build-macro package with a completely unrelated
-/// version, and prefix matching happily offered it up for removal.
+/// Agrupa por versión los paquetes marcados por RPM como instalables en paralelo para no
+/// confundir paquetes de macros con núcleos.
 pub fn parse_rpm_kernels(output: &str, running: &str) -> Vec<InstalledKernel> {
     let mut by_version: BTreeMap<String, Vec<String>> = BTreeMap::new();
     for line in output.lines() {
@@ -235,9 +226,10 @@ pub fn parse_rpm_kernels(output: &str, running: &str) -> Vec<InstalledKernel> {
         let (Some(name), Some(version)) = (parts.next(), parts.next()) else {
             continue;
         };
-        // `kernel-headers` is shared rather than install-only and would break
-        // builds if removed by version; rpm does not mark it installonly, but
-        // guard anyway in case a fallback path supplies it.
+        // `kernel-headers` es compartido en lugar de install-only y rompería
+        // compilaciones si se retirara por versión; rpm no lo marca como
+        // installonly, pero se protege igualmente por si una vía alternativa
+        // lo aporta.
         if name.contains("headers") || name.contains("firmware") || name.contains("macros") {
             continue;
         }
@@ -260,18 +252,11 @@ pub fn parse_rpm_kernels(output: &str, running: &str) -> Vec<InstalledKernel> {
         .collect()
 }
 
-/// Parse `dpkg-query -W -f='${Package}\t${Status}\n'` output into kernels
-/// grouped by the release encoded in the package name.
-///
-/// Only releases with a `linux-image-` package count as kernels. Header
-/// packages are left alone: their names do not line up with the image
-/// release (`linux-headers-6.8.0-42` serves `6.8.0-42-generic`, Debian adds
-/// `-common`), so grouping them by name invents kernels that never existed
-/// and purges headers the running kernel still needs. apt's own autoremove
-/// takes care of them once their kernel is gone.
+/// Agrupa únicamente versiones con paquetes linux-image y deja las cabeceras fuera para no
+/// inventar núcleos ni retirar cabeceras que aún necesita el activo.
 pub fn parse_dpkg_kernels(output: &str, running: &str) -> Vec<InstalledKernel> {
-    // Longest prefix first, so `linux-modules-extra-` is not read as
-    // `linux-modules-` with release `extra-...`.
+    // Primero el prefijo más largo, para que `linux-modules-extra-` no se lea como
+    // `linux-modules-` con versión `extra-...`.
     const KERNEL_PREFIXES: [&str; 3] = ["linux-image-", "linux-modules-extra-", "linux-modules-"];
 
     let mut by_version: BTreeMap<String, Vec<String>> = BTreeMap::new();
@@ -288,14 +273,14 @@ pub fn parse_dpkg_kernels(output: &str, running: &str) -> Vec<InstalledKernel> {
             continue;
         };
         let release = &name[prefix.len()..];
-        // Meta packages such as `linux-image-generic` or `linux-image-amd64`
-        // carry no version and must never be removed: they are what pulls in
-        // future kernels.
+        // Los metapaquetes como `linux-image-generic` o `linux-image-amd64`
+        // no llevan versión y jamás deben retirarse: son lo que atrae a los
+        // núcleos futuros.
         if !release.chars().next().is_some_and(|c| c.is_ascii_digit()) {
             continue;
         }
-        // `linux-modules-extra-6.8.0-40-generic` and
-        // `linux-image-6.8.0-40-generic` share release `6.8.0-40-generic`.
+        // `linux-modules-extra-6.8.0-40-generic` y
+        // `linux-image-6.8.0-40-generic` comparten la versión `6.8.0-40-generic`.
         if *prefix == "linux-image-" {
             with_image.insert(release.to_string());
         }
@@ -319,7 +304,8 @@ pub fn parse_dpkg_kernels(output: &str, running: &str) -> Vec<InstalledKernel> {
         .collect()
 }
 
-/// Query the system for installed kernels and work out what can go.
+/// Consulta los núcleos instalados y aplica la política de conservación para preparar una
+/// retirada revisable.
 pub fn build_plan(keep: u32) -> Result<KernelPlan, String> {
     let Some(manager) = detect_manager() else {
         return Err("No supported package manager was found on this system.".to_string());
@@ -329,8 +315,8 @@ pub fn build_plan(keep: u32) -> Result<KernelPlan, String> {
     let kernels = match manager {
         KernelManager::Pacman => Vec::new(),
         KernelManager::Apt => {
-            // dpkg-query exits non-zero when a glob matches nothing, which is
-            // not an error for us: no kernels of that shape.
+            // dpkg-query sale con código distinto de cero cuando un glob no coincide
+            // con nada, lo que no es un error para nosotros: no hay núcleos de esa forma.
             let out = run_query(
                 "dpkg-query",
                 &[
@@ -344,8 +330,8 @@ pub fn build_plan(keep: u32) -> Result<KernelPlan, String> {
             parse_dpkg_kernels(&out, &running)
         }
         KernelManager::Dnf | KernelManager::Zypper => {
-            // rpm's own notion of an install-only package, so nothing that
-            // merely starts with "kernel-" can slip in.
+            // La noción propia de rpm de un paquete install-only, así que nada que
+            // meramente empiece por "kernel-" puede colarse.
             let mut out = String::new();
             for capability in ["installonlypkg(kernel)", "installonlypkg(kernel-module)"] {
                 let query = run_query(
@@ -358,9 +344,9 @@ pub fn build_plan(keep: u32) -> Result<KernelPlan, String> {
                         "%{NAME} %{VERSION}-%{RELEASE}.%{ARCH}\n",
                     ],
                 )?;
-                // rpm exits non-zero and prints "no package provides ..." on
-                // stdout when nothing has the capability; that line must not
-                // be parsed as a kernel.
+                // rpm sale con código distinto de cero e imprime "no package provides ..."
+                // en la salida estándar cuando nada tiene la capacidad; esa línea no debe
+                // interpretarse como un núcleo.
                 if query.status.success() {
                     out.push_str(&String::from_utf8_lossy(&query.stdout));
                 }
@@ -372,7 +358,8 @@ pub fn build_plan(keep: u32) -> Result<KernelPlan, String> {
     Ok(plan_removal(manager, kernels, keep))
 }
 
-/// Run a read-only package query. Callers decide what a non-zero exit means.
+/// Ejecuta la consulta del gestor de paquetes y valida su resultado para obtener el inventario
+/// instalado.
 fn run_query(command: &str, args: &[&str]) -> Result<std::process::Output, String> {
     let Some(path) = find_command(command) else {
         return Err(format!("The {command} executable was not found."));
@@ -383,10 +370,8 @@ fn run_query(command: &str, args: &[&str]) -> Result<std::process::Output, Strin
         .map_err(|error| format!("Could not run {command}: {error}"))
 }
 
-/// The privileged command line that removes the planned packages. Returns
-/// `None` when there is nothing to remove, so callers cannot accidentally run a
-/// package manager with an empty package list (which several interpret as
-/// "operate on everything").
+/// Construye la orden privilegiada con paquetes explícitos y devuelve None si no hay objetivos
+/// para no invocar un gestor con una lista vacía potencialmente peligrosa.
 pub fn removal_command(plan: &KernelPlan) -> Option<Vec<String>> {
     let packages = plan.packages();
     if packages.is_empty() {
@@ -408,6 +393,7 @@ pub fn removal_command(plan: &KernelPlan) -> Option<Vec<String>> {
 mod tests {
     use super::*;
 
+    /// Crea una versión de núcleo de prueba para comprobar las políticas de conservación.
     fn kernel(version: &str, running: bool) -> InstalledKernel {
         InstalledKernel {
             version: version.to_string(),
@@ -416,6 +402,7 @@ mod tests {
         }
     }
 
+    /// Verifica que las versiones se ordenan por sus componentes numéricos.
     #[test]
     fn versions_compare_numerically_not_lexically() {
         assert_eq!(
@@ -432,11 +419,12 @@ mod tests {
         );
     }
 
+    /// Verifica que el núcleo en ejecución nunca se propone para retirada.
     #[test]
     fn running_kernel_is_never_removed() {
         let kernels = vec![
             kernel("6.10.0", false),
-            kernel("6.9.0", true), // booted into an older kernel
+            kernel("6.9.0", true), // arrancado en un núcleo más viejo
             kernel("6.8.0", false),
             kernel("6.7.0", false),
         ];
@@ -453,6 +441,7 @@ mod tests {
         assert_eq!(removed, vec!["6.7.0", "6.8.0"], "oldest first");
     }
 
+    /// Verifica que se conserva la cantidad configurada de versiones de núcleo.
     #[test]
     fn keep_count_is_honoured() {
         let kernels = vec![
@@ -467,6 +456,7 @@ mod tests {
         assert_eq!(plan.removable[0].version, "6.7.0");
     }
 
+    /// Verifica que no se retira el único núcleo instalado.
     #[test]
     fn a_single_installed_kernel_is_left_alone() {
         let plan = plan_removal(KernelManager::Dnf, vec![kernel("6.10.0", true)], 1);
@@ -475,6 +465,7 @@ mod tests {
         assert!(removal_command(&plan).is_none());
     }
 
+    /// Verifica que el gestor de Arch no propone una limpieza de núcleos no aplicable.
     #[test]
     fn arch_reports_nothing_to_do() {
         let plan = plan_removal(KernelManager::Pacman, vec![kernel("6.10.0", true)], 1);
@@ -483,6 +474,7 @@ mod tests {
         assert!(removal_command(&plan).is_none());
     }
 
+    /// Verifica que la salida RPM agrupa los paquetes por versión de núcleo.
     #[test]
     fn rpm_output_groups_packages_by_version() {
         let out = "\
@@ -500,11 +492,12 @@ kernel-headers 6.9.0-1.fc40.x86_64
         assert_eq!(running[0].packages.len(), 3, "headers must be excluded");
     }
 
+    /// Verifica que los paquetes de macros de compilación no se clasifican como núcleos.
     #[test]
     fn build_macro_packages_are_not_kernels() {
-        // Regression: `kernel-srpm-macros` matched a `kernel-` prefix and was
-        // offered for removal alongside real kernels, with a version
-        // (1.0-28) that sorted as the "oldest kernel" on the machine.
+        // Regresión: `kernel-srpm-macros` coincidía con el prefijo `kernel-` y se
+        // ofrecía para retirada junto a los núcleos reales, con una versión
+        // (1.0-28) que se ordenaba como el "núcleo más viejo" de la máquina.
         let out = "\
 kernel-core 7.1.8-200.fc44.x86_64
 kernel-srpm-macros 1.0-28.fc44.noarch
@@ -514,6 +507,7 @@ kernel-srpm-macros 1.0-28.fc44.noarch
         assert_eq!(kernels[0].version, "7.1.8-200.fc44.x86_64");
     }
 
+    /// Verifica que los metapaquetes dpkg quedan fuera del inventario de núcleos.
     #[test]
     fn dpkg_meta_packages_are_never_listed() {
         let out = "\
@@ -538,10 +532,11 @@ linux-image-6.8.0-20-generic\tdeinstall ok not-installed
         );
     }
 
+    /// Verifica que las cabeceras dpkg no se convierten en núcleos ni en objetivos de retirada.
     #[test]
     fn dpkg_headers_never_become_kernels_or_removal_targets() {
-        // Ubuntu GA kernel 42 is running, 41 is the fallback. The bare
-        // `linux-headers-6.8.0-42` package must not count as a third kernel.
+        // El núcleo GA 42 de Ubuntu está en ejecución, el 41 es el de respaldo. El paquete
+        // suelto `linux-headers-6.8.0-42` no debe contar como un tercer núcleo.
         let out = "\
 linux-image-6.8.0-42-generic\tinstall ok installed
 linux-modules-6.8.0-42-generic\tinstall ok installed
@@ -570,6 +565,7 @@ linux-headers-6.1.0-18-common\tinstall ok installed
         );
     }
 
+    /// Verifica que la orden de retirada utiliza nombres explícitos y evita autoremove.
     #[test]
     fn removal_command_uses_explicit_names_never_autoremove() {
         let kernels = vec![
@@ -584,6 +580,7 @@ linux-headers-6.1.0-18-common\tinstall ok installed
         assert!(args.contains(&"kernel-core-6.8.0".to_string()));
     }
 
+    /// Verifica que apt recibe los nombres de paquete explícitos que debe purgar.
     #[test]
     fn apt_purges_by_name() {
         let kernels = vec![

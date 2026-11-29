@@ -18,6 +18,7 @@ FILES=(
     "${DATA_DIR}/icons/hicolor/symbolic/apps/${APP_ID}-symbolic.svg"
 )
 
+# Retira los archivos instalados por este flujo para desinstalar la aplicación del usuario actual.
 remove_files() {
     local file
     for file in "$@"; do
@@ -28,6 +29,7 @@ remove_files() {
     done
 }
 
+# Actualiza las cachés de lanzadores e iconos disponibles para reflejar la instalación o retirada.
 refresh_caches() {
     if command -v update-desktop-database >/dev/null; then
         update-desktop-database -q "${DATA_DIR}/applications" || true

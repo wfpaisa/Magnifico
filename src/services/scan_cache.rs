@@ -1,4 +1,5 @@
-//! Small persisted totals. The worker owns all writes and coalesces updates.
+//! Totales persistidos pequeños. El trabajador es dueño de todas las escrituras y
+//! agrupa las actualizaciones.
 use crate::storage::Storage;
 use once_cell::sync::Lazy;
 use serde::{Deserialize, Serialize};
@@ -20,19 +21,23 @@ pub struct ScanSummary {
     pub counts: [usize; 5],
     pub trash_bytes: u64,
     pub saved_at: i64,
-    // Preserve the overview chart and safe amounts until fresh readings arrive.
+    // Conserva el gráfico del resumen y los importes seguros hasta que lleguen lecturas
+    // frescas.
     pub total: u64,
     pub free: u64,
     pub safe: [u64; 3],
-    /// When the last full scan finished. Older caches lack it and rescan once.
+    /// Cuándo terminó el último análisis completo. Las cachés antiguas carecen de él y
+    /// reanalizan una vez.
     #[serde(default)]
     pub scanned_at: i64,
-    /// Used disk space at that scan, minus what the app freed since. A
-    /// different reading on startup means something else changed the disk.
+    /// Espacio en disco usado en aquel análisis, menos lo que la aplicación liberó desde
+    /// entonces. Una lectura distinta al arrancar significa que otra cosa cambió el disco.
     #[serde(default)]
     pub scan_used: u64,
 }
 impl Default for ScanSummary {
+    /// Construye los valores iniciales de este tipo para disponer de una configuración de
+    /// referencia en el resumen persistido.
     fn default() -> Self {
         Self {
             version: VERSION,
@@ -49,11 +54,15 @@ impl Default for ScanSummary {
     }
 }
 
+/// Recupera el resumen persistido para mostrar datos iniciales mientras se valida el
+/// inventario.
 pub fn load() -> Option<ScanSummary> {
     load_from(&Storage::data_dir().join("cache/summary.json"))
 }
+/// Lee un archivo de caché concreto y tolera datos ausentes o inválidos para no impedir el
+/// arranque.
 fn load_from(path: &Path) -> Option<ScanSummary> {
-    // A summary is tiny; reject unexpectedly large files before parsing.
+    // Un resumen es minúsculo; rechazar archivos inesperadamente grandes antes de analizar.
     let mut bytes = Vec::new();
     fs::File::open(path)
         .ok()?
@@ -66,6 +75,7 @@ fn load_from(path: &Path) -> Option<ScanSummary> {
     let summary: ScanSummary = serde_json::from_slice(&bytes).ok()?;
     (summary.version == VERSION).then_some(summary)
 }
+/// Guarda el resumen del análisis para reutilizarlo en la siguiente sesión.
 fn save(path: &Path, summary: &ScanSummary) -> io::Result<()> {
     let bytes = serde_json::to_vec(summary)?;
     fs::create_dir_all(path.parent().unwrap())?;
@@ -123,12 +133,12 @@ static CACHE: Lazy<Cache> = Lazy::new(|| {
     Cache { latest, sender }
 });
 
-/// A full scan is reused for this long when the disk did not change.
+/// Un análisis completo se reutiliza durante este tiempo cuando el disco no cambió.
 pub const MAX_AGE_SECS: i64 = 12 * 3600;
 impl ScanSummary {
-    /// The cached scan still describes the disk: it is recent and the used
-    /// space moved less than 1 GiB (or 0.5 % of the disk) since, counting
-    /// what the app itself cleaned.
+    /// Reutiliza un resumen reciente si el uso del disco varió menos de un GiB o del 0,5 por
+    /// ciento, contando lo limpiado por la aplicación, para evitar mediciones completas
+    /// innecesarias.
     pub fn still_valid(&self, now: i64, used_now: u64) -> bool {
         let tolerance = (1u64 << 30).max(self.total / 200);
         self.scanned_at > 0
@@ -138,13 +148,16 @@ impl ScanSummary {
     }
 }
 
-/// Called before GTK initialization so even the initial read stays off GTK.
+/// Carga la caché antes de inicializar GTK para evitar que la lectura inicial bloquee su hilo
+/// principal.
 pub fn init() {
     Lazy::force(&CACHE);
 }
+/// Obtiene una copia del resumen actual para consultarlo sin retener el bloqueo.
 pub fn snapshot() -> Option<ScanSummary> {
     CACHE.latest.lock().unwrap().clone()
 }
+/// Modifica el resumen compartido para reflejar las mediciones o eliminaciones recientes.
 pub fn update(mut summary: ScanSummary) {
     let mut latest = CACHE.latest.lock().unwrap();
     summary.saved_at = latest.as_ref().map_or(0, |s| s.saved_at);
@@ -155,7 +168,8 @@ pub fn update(mut summary: ScanSummary) {
     *latest = Some(summary.clone());
     let _ = CACHE.sender.send(Message::Save(summary));
 }
-/// Wait for the worker to flush the latest small summary before closing.
+/// Espera a que el trabajador guarde el último resumen antes de cerrar para no perder el estado
+/// pendiente.
 pub fn flush() -> io::Result<()> {
     let (tx, rx) = mpsc::channel();
     CACHE
@@ -168,6 +182,7 @@ pub fn flush() -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// Verifica que el resumen puede guardarse y recuperarse sin perder sus datos.
     #[test]
     fn round_trip() {
         let dir = tempfile::tempdir().unwrap();
@@ -183,6 +198,7 @@ mod tests {
         assert_eq!(load_from(&path), Some(summary));
         assert_eq!(fs::read_dir(path.parent().unwrap()).unwrap().count(), 1);
     }
+    /// Verifica que la caché solo se reutiliza mientras es reciente y el disco no ha cambiado.
     #[test]
     fn cache_is_reused_only_while_recent_and_disk_unchanged() {
         let gib = 1u64 << 30;
@@ -199,6 +215,7 @@ mod tests {
         let never = ScanSummary::default();
         assert!(!never.still_valid(1, 0));
     }
+    /// Verifica que siguen cargándose resúmenes antiguos sin fecha de análisis.
     #[test]
     fn summaries_without_scan_time_still_load() {
         let dir = tempfile::tempdir().unwrap();
@@ -210,6 +227,7 @@ mod tests {
         .unwrap();
         assert_eq!(load_from(&path).unwrap().scanned_at, 0);
     }
+    /// Verifica que la caché ausente o dañada no impide continuar.
     #[test]
     fn missing_and_corrupt_are_ignored() {
         let dir = tempfile::tempdir().unwrap();
@@ -218,6 +236,7 @@ mod tests {
         fs::write(&path, b"{broken").unwrap();
         assert!(load_from(&path).is_none());
     }
+    /// Verifica que se descartan cachés de versiones incompatibles.
     #[test]
     fn wrong_version_is_ignored() {
         let dir = tempfile::tempdir().unwrap();

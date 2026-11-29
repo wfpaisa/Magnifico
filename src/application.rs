@@ -31,6 +31,8 @@ mod imp {
     }
 
     impl ObjectImpl for MagnificoApplication {
+        /// Completa la inicialización del objeto GTK y conecta su interfaz después de
+        /// construirlo.
         fn constructed(&self) {
             self.parent_constructed();
 
@@ -42,6 +44,8 @@ mod imp {
     }
 
     impl ApplicationImpl for MagnificoApplication {
+        /// Presenta la ventana o respeta el inicio oculto para atender la activación de la
+        /// aplicación.
         fn activate(&self) {
             let app = self.obj();
             let start_hidden = self.start_hidden.replace(false);
@@ -104,6 +108,8 @@ mod imp {
             }
         }
 
+        /// Inicializa los recursos y servicios comunes antes de abrir las ventanas de la
+        /// aplicación.
         fn startup(&self) {
             self.parent_startup();
             crate::autostart::is_enabled();
@@ -139,7 +145,7 @@ mod imp {
                 }
 
                 icon_theme.add_search_path("data/icons");
-                // Symbolic icons of the cleanup screen, built into the binary.
+                // Iconos simbólicos de la pantalla de limpieza, integrados en el binario.
                 icon_theme.add_resource_path("/io/github/wfpaisa/Magnifico/icons");
             }
 
@@ -160,12 +166,14 @@ glib::wrapper! {
 }
 
 impl MagnificoApplication {
+    /// Inicializa el estado y las dependencias de este componente para gestionar la aplicación
+    /// GTK.
     pub fn new() -> Self {
         glib::Object::builder()
             .property("application-id", crate::APP_ID)
             .property(
                 "flags",
-                // The overview simulation opens next to a running installed copy.
+                // La simulación de la vista general se abre junto a una copia instalada en ejecución.
                 if std::env::var_os("MAGNIFICO_SIM").is_some() {
                     gio::ApplicationFlags::NON_UNIQUE
                 } else {
@@ -175,10 +183,13 @@ impl MagnificoApplication {
             .build()
     }
 
+    /// Registra si el arranque debe permanecer en segundo plano para respetar la opción de
+    /// inicio.
     pub fn set_start_hidden(&self, start_hidden: bool) {
         self.imp().start_hidden.set(start_hidden);
     }
 
+    /// Registra las acciones y atajos de la aplicación para conectar las órdenes del usuario.
     fn setup_actions(&self) {
         let quit_action = gio::ActionEntry::builder("quit")
             .activate(|app: &Self, _, _| {
@@ -209,13 +220,16 @@ impl MagnificoApplication {
         self.set_accels_for_action("app.preferences", &["<Control>comma"]);
     }
 
+    /// Prepara los iconos en el hilo GTK e inicia la bandeja para ofrecer acciones en segundo
+    /// plano.
     fn setup_tray(&self) {
-        // Rasterised here, on the GTK main thread, because it goes through
-        // gdk-pixbuf. The tray thread only ever receives finished pixels.
+        // Se rasteriza aquí, en el hilo principal de GTK, porque pasa por
+        // gdk-pixbuf. El hilo del tray solo recibe píxeles ya terminados.
         //
-        // The glyph colour is fixed to the panel foreground rather than the
-        // application's colour scheme — see TRAY_FOREGROUND in tray.rs — so
-        // there is nothing to re-render when the desktop switches light/dark.
+        // El color del glifo se fija al primer plano del panel en lugar del
+        // esquema de colores de la aplicación — ver TRAY_FOREGROUND en tray.rs —,
+        // así no hay nada que volver a renderizar cuando el escritorio cambia
+        // entre claro y oscuro.
         let (cmd_tx, action_rx, status_rx) = crate::tray::start_tray_service(
             crate::tray::render_tray_icons(),
             crate::tray::render_menu_icons(),
@@ -252,6 +266,7 @@ impl MagnificoApplication {
         self.sync_tray_preference();
     }
 
+    /// Ajusta la bandeja a la preferencia guardada para aplicar sus cambios sin reiniciar.
     pub fn sync_tray_preference(&self) {
         let enabled = self.storage().is_none_or(|s| s.get_settings().keep_in_tray);
         if let Some(tx) = self.imp().tray_cmd.borrow().as_ref() {
@@ -266,6 +281,8 @@ impl MagnificoApplication {
         }
     }
 
+    /// Instala la comprobación periódica de horarios para ejecutar limpiezas mientras la
+    /// aplicación está abierta.
     fn setup_in_app_scheduler(&self) {
         let app_weak = self.downgrade();
         glib::timeout_add_seconds_local(15, move || {
@@ -278,6 +295,8 @@ impl MagnificoApplication {
         });
     }
 
+    /// Comprueba los turnos pendientes e intenta una limpieza; conserva el reintento cuando la
+    /// ventana está ocupada.
     fn run_scheduled_cleanup_if_due(&self) {
         let Some(storage) = self.storage() else {
             return;
@@ -287,8 +306,9 @@ impl MagnificoApplication {
             return;
         }
 
-        // Settings saved before catch-up existed have no baseline. Start
-        // counting from now so upgrading never triggers an immediate run.
+        // Las configuraciones guardadas antes de que existiera la puesta al día no
+        // tienen línea base. Empieza a contar desde ahora para que actualizar nunca
+        // dispare una ejecución inmediata.
         if settings.last_scheduled_cleanup.is_none() {
             if let Err(error) = storage.update_settings(|current| current.mark_schedule_changed()) {
                 tracing::warn!("Could not save the cleanup schedule baseline: {error}");
@@ -300,7 +320,7 @@ impl MagnificoApplication {
             return;
         }
 
-        // A busy window refuses the request; the next tick retries.
+        // Una ventana ocupada rechaza la solicitud; el siguiente ciclo lo reintenta.
         let started = self
             .imp()
             .window
@@ -318,6 +338,8 @@ impl MagnificoApplication {
         }
     }
 
+    /// Despacha las acciones de la bandeja para abrir la ventana, limpiar o cerrar la
+    /// aplicación.
     fn on_tray_action(&self, action: crate::tray::TrayAction) {
         match action {
             crate::tray::TrayAction::Open => self.present_main_window(),
@@ -331,6 +353,8 @@ impl MagnificoApplication {
         }
     }
 
+    /// Recupera o crea la ventana principal y la presenta para atender la solicitud de
+    /// apertura.
     fn present_main_window(&self) {
         if let Some(window) = self.imp().window.borrow().as_ref() {
             window.present();
@@ -339,6 +363,8 @@ impl MagnificoApplication {
         }
     }
 
+    /// Muestra una única explicación de la bandeja para que el usuario sepa que la aplicación
+    /// sigue activa.
     fn notify_tray_hint_once(&self) {
         if self.imp().tray_hint_shown.replace(true) {
             return;
@@ -352,6 +378,8 @@ impl MagnificoApplication {
         self.send_notification(Some("tray-hint"), &notification);
     }
 
+    /// Coordina el cierre de la aplicación con el estado de sus operaciones para evitar
+    /// interrupciones indebidas.
     fn request_quit(&self) {
         if let Some(window) = self.imp().window.borrow().as_ref() {
             if window.operation_is_running() {
@@ -373,6 +401,7 @@ impl MagnificoApplication {
         self.quit();
     }
 
+    /// Carga los estilos de la aplicación para aplicar la apariencia de sus componentes.
     fn load_css(&self) {
         let provider = gtk4::CssProvider::new();
         Self::load_css_provider(&provider);
@@ -463,18 +492,21 @@ impl MagnificoApplication {
         });
     }
 
+    /// Solicita el repintado de las ventanas para reflejar los cambios de apariencia.
     fn queue_redraw_all_windows(&self) {
         for widget in gtk4::Window::list_toplevels() {
             widget.queue_draw();
         }
     }
 
+    /// Sincroniza las clases de tema de todas las ventanas, incluidos los diálogos
+    /// transitorios.
     fn refresh_theme_state(&self) {
         theme::sync_light_palette();
-        // `self.windows()` only contains windows registered with the
-        // application. Message dialogs and other transient windows are not
-        // registered, but they still need the runtime classes to keep their
-        // surface in sync with the main window.
+        // `self.windows()` solo contiene las ventanas registradas en la
+        // aplicación. Los diálogos de mensaje y otras ventanas transitorias no
+        // se registran, pero también necesitan las clases en tiempo de ejecución
+        // para mantener su superficie sincronizada con la ventana principal.
         for widget in gtk4::Window::list_toplevels() {
             let Ok(window) = widget.downcast::<gtk4::Window>() else {
                 continue;
@@ -487,6 +519,7 @@ impl MagnificoApplication {
         }
     }
 
+    /// Carga el proveedor de estilos para centralizar la aplicación del CSS.
     fn load_css_provider(provider: &gtk4::CssProvider) {
         if gio::resources_lookup_data(
             "/io/github/wfpaisa/Magnifico/style.css",
@@ -500,18 +533,23 @@ impl MagnificoApplication {
         }
     }
 
+    /// Abre la configuración para permitir modificar las preferencias de la aplicación.
     fn show_preferences(&self) {
         if let Some(window) = self.imp().window.borrow().as_ref() {
             window.navigate_to_settings();
         }
     }
 
+    /// Devuelve el almacenamiento compartido para acceder a las preferencias y reglas
+    /// persistidas.
     pub fn storage(&self) -> Option<Arc<Storage>> {
         self.imp().storage.borrow().as_ref().cloned()
     }
 }
 
 impl Default for MagnificoApplication {
+    /// Construye los valores iniciales de este tipo para disponer de una configuración de
+    /// referencia en la aplicación GTK.
     fn default() -> Self {
         Self::new()
     }

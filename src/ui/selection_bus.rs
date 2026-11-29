@@ -1,13 +1,13 @@
-//! What each category page currently has selected, and how much it lists in
-//! all, so the map on that page can show the selection against the whole.
+//! Lo que cada página de categoría tiene seleccionado actualmente y cuánto lista en
+//! total, para que el mapa de esa página muestre la selección frente al conjunto.
 use std::{cell::RefCell, rc::Rc};
 
 type Listener = Rc<dyn Fn(usize)>;
 
 struct Bus {
-    /// Selected and total bytes by category.
+    /// Bytes seleccionados y totales por categoría.
     bytes: [(u64, u64); 10],
-    /// Which of the two uninstaller maps (apps 4, leftovers 5) is on screen.
+    /// Cuál de los dos mapas del desinstalador (aplicaciones 4, restos 5) está en pantalla.
     apps_view: usize,
     listeners: Vec<Listener>,
 }
@@ -20,8 +20,7 @@ thread_local! {
     });
 }
 
-/// A page tells how many bytes of `category` are selected now, out of the
-/// `total` it lists.
+/// Publica el estado de selección de una página para compartirlo con los controles de limpieza.
 pub fn report(category: usize, selected: u64, total: u64) {
     let listeners = BUS.with(|bus| {
         let mut bus = bus.borrow_mut();
@@ -39,17 +38,18 @@ pub fn report(category: usize, selected: u64, total: u64) {
     }
 }
 
-/// Selected bytes and listed bytes of a category page.
+/// Consulta la selección compartida para reflejarla en los componentes que la consumen.
 pub fn state(category: usize) -> (u64, u64) {
     BUS.with(|bus| bus.borrow().bytes.get(category).copied().unwrap_or((0, 0)))
 }
 
-/// Called with the category whose numbers changed.
+/// Registra un receptor de cambios de selección para mantener sincronizadas las acciones de la
+/// interfaz.
 pub fn subscribe(listener: impl Fn(usize) + 'static) {
     BUS.with(|bus| bus.borrow_mut().listeners.push(Rc::new(listener)));
 }
 
-/// The uninstaller page shows `category` (4 apps or 5 leftovers) in its tab.
+/// Registra la vista de aplicaciones activa para coordinar su estado con la navegación.
 pub fn set_apps_view(category: usize) {
     let listeners = BUS.with(|bus| {
         let mut bus = bus.borrow_mut();
@@ -64,7 +64,8 @@ pub fn set_apps_view(category: usize) {
     }
 }
 
-/// The uninstaller category whose map is on screen.
+/// Consulta la vista de aplicaciones activa para dirigir las acciones al inventario
+/// correspondiente.
 pub fn apps_view() -> usize {
     BUS.with(|bus| bus.borrow().apps_view)
 }

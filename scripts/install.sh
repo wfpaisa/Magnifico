@@ -13,6 +13,7 @@ command -v curl >/dev/null || { echo "curl is required." >&2; exit 1; }
 
 SUDO=""
 [[ $EUID -eq 0 ]] || SUDO="sudo"
+# Muestra la orden y la ejecuta salvo en simulación para permitir revisar la instalación sin modificar el equipo.
 run() { echo "+ $*"; [[ -n "${DRY_RUN:-}" ]] || "$@"; }
 
 release_json="$(curl -fsSL "https://api.github.com/repos/${REPO}/releases/latest")"

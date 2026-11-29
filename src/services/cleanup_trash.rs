@@ -1,8 +1,9 @@
-//! Snapshot and revalidate individual home-trash entries before deleting them.
+//! Toma una instantánea y revalida entradas individuales de la papelera personal antes de
+//! borrarlas.
 //!
-//! The home trash is read straight from disk (`$XDG_DATA_HOME/Trash`), not
-//! through `trash:///`: that URI goes through the desktop's shared trash
-//! service, which stalls on a large trash and takes other apps with it.
+//! La papelera personal se lee directamente del disco (`$XDG_DATA_HOME/Trash`), no
+//! a través de `trash:///`: ese URI pasa por el servicio de papelera compartido del
+//! escritorio, que se bloquea con una papelera grande y arrastra a otras aplicaciones.
 
 use super::cleaner::file_id;
 #[cfg(test)]
@@ -20,25 +21,27 @@ const INFO_SUFFIX: &str = ".trashinfo";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TrashEntry {
-    /// The trashed file, inside `Trash/files`.
+    /// El archivo enviado a la papelera, dentro de `Trash/files`.
     file: PathBuf,
-    /// Its `.trashinfo`, inside `Trash/info`.
+    /// Su `.trashinfo`, dentro de `Trash/info`.
     info: PathBuf,
     original: PathBuf,
     deleted: String,
     id: Option<String>,
 }
 
-/// Names in `Trash/info` before a cleanup. Only names are read, so this
-/// stays cheap however full the trash is.
+/// Nombres de `Trash/info` antes de una limpieza. Solo se leen nombres, así que
+/// la operación sigue siendo barata por llena que esté la papelera.
 pub type Snapshot = HashSet<OsString>;
 
+/// Resuelve la papelera del usuario para localizar sus datos y metadatos.
 fn trash_root() -> io::Result<PathBuf> {
     dirs::data_local_dir()
         .map(|dir| dir.join("Trash"))
         .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "no data directory"))
 }
 
+/// Enumera los archivos de información de la papelera para asociarlos a sus entradas.
 fn info_names(root: &Path) -> io::Result<Snapshot> {
     match fs::read_dir(root.join("info")) {
         Ok(entries) => Ok(entries
@@ -51,6 +54,7 @@ fn info_names(root: &Path) -> io::Result<Snapshot> {
     }
 }
 
+/// Lee las entradas de papelera identificables para ofrecer objetivos verificables.
 pub fn entries() -> io::Result<Vec<TrashEntry>> {
     let root = trash_root()?;
     Ok(info_names(&root)?
@@ -60,6 +64,8 @@ pub fn entries() -> io::Result<Vec<TrashEntry>> {
 }
 
 impl TrashEntry {
+    /// Compara la ruta original y la fecha de eliminación para reconocer exactamente la entrada
+    /// revisada.
     pub fn matches(&self, name: &Path, original: &str, deleted: &str) -> bool {
         self.file.file_name() == Some(name.as_os_str())
             && self.original == Path::new(original)
@@ -67,6 +73,7 @@ impl TrashEntry {
     }
 }
 
+/// Lee los datos de una entrada y su identidad para permitir su revalidación antes del borrado.
 fn read_entry(root: &Path, info_name: &OsStr) -> Option<TrashEntry> {
     let bytes = info_name.as_bytes();
     let name = OsStr::from_bytes(&bytes[..bytes.len().checked_sub(INFO_SUFFIX.len())?]);
@@ -83,7 +90,8 @@ fn read_entry(root: &Path, info_name: &OsStr) -> Option<TrashEntry> {
     })
 }
 
-/// `Path` and `DeletionDate` from a `.trashinfo` file.
+/// Interpreta los metadatos trashinfo y rechaza información ambigua para evitar asociaciones
+/// incorrectas.
 fn parse_info(text: &str) -> Option<(PathBuf, String)> {
     let mut path = None;
     let mut date = None;
@@ -103,6 +111,7 @@ fn parse_info(text: &str) -> Option<(PathBuf, String)> {
     Some((path?, date?))
 }
 
+/// Decodifica las rutas escapadas de trashinfo para recuperar su ubicación original.
 fn unescape(value: &str) -> Option<Vec<u8>> {
     let bytes = value.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
@@ -120,8 +129,7 @@ fn unescape(value: &str) -> Option<Vec<u8>> {
     Some(out)
 }
 
-/// Ambiguous matches are deliberately left in the trash. The dialog only
-/// enables deletion when every successful move has an unambiguous identity.
+/// Busca la entrada de papelera correspondiente al objetivo para verificar su procedencia.
 #[cfg(test)]
 fn identify(
     new: Vec<TrashEntry>,
@@ -156,8 +164,7 @@ fn identify(
         .collect()
 }
 
-/// Revalidate each captured entry immediately before deleting it. An entry
-/// is a file, or a whole folder the cleaner moved as one unit.
+/// Elimina una entrada revisada de la papelera usando las comprobaciones de identidad.
 pub fn delete(entries: Vec<TrashEntry>) -> usize {
     let Ok(root) = trash_root() else {
         return entries.len();
@@ -165,6 +172,8 @@ pub fn delete(entries: Vec<TrashEntry>) -> usize {
     delete_from(&root, entries)
 }
 
+/// Revalida y elimina la entrada de una papelera concreta para evitar borrar un reemplazo
+/// posterior.
 fn delete_from(root: &Path, entries: Vec<TrashEntry>) -> usize {
     let mut failed = 0;
     for entry in entries {
@@ -200,6 +209,8 @@ fn delete_from(root: &Path, entries: Vec<TrashEntry>) -> usize {
 mod tests {
     use super::*;
 
+    /// Crea una entrada temporal de papelera para probar su lectura y eliminación sin tocar
+    /// datos reales.
     fn entry(name: &str, path: &str, deleted: &str) -> TrashEntry {
         TrashEntry {
             file: format!("/trash/files/{name}").into(),
@@ -210,6 +221,8 @@ mod tests {
         }
     }
 
+    /// Crea un archivo de origen de prueba para comprobar la asociación con sus metadatos de
+    /// papelera.
     fn source(path: &str) -> TrashedFile {
         TrashedFile {
             path: path.into(),
@@ -218,6 +231,7 @@ mod tests {
         }
     }
 
+    /// Verifica que se rechaza una entrada sustituida en la ruta de papelera revisada.
     #[test]
     fn deletion_rejects_a_replacement_at_the_reviewed_trash_path() {
         let dir = tempfile::tempdir().unwrap();
@@ -242,6 +256,7 @@ mod tests {
         assert!(!root.join("info/item.trashinfo").exists());
     }
 
+    /// Verifica que la identificación de papelera exige coincidencia exacta de ruta y fecha.
     #[test]
     fn matches_only_exact_paths_and_dates() {
         let ours = entry("ours", "/tmp/a", "2026-11-17T10:00:02");
@@ -264,6 +279,7 @@ mod tests {
         );
     }
 
+    /// Verifica que otro archivo enviado desde la misma ruta no se confunde con el revisado.
     #[test]
     fn rejects_a_different_file_trashed_from_the_same_path() {
         let start = chrono::Local::now().naive_local();
@@ -279,6 +295,7 @@ mod tests {
         .is_empty());
     }
 
+    /// Verifica que se rechazan metadatos de papelera ambiguos o inválidos.
     #[test]
     fn refuses_ambiguous_or_invalid_trash_metadata() {
         let start = chrono::Local::now().naive_local();
@@ -297,6 +314,7 @@ mod tests {
         .is_empty());
     }
 
+    /// Verifica que las rutas escapadas de trashinfo se decodifican correctamente.
     #[test]
     fn parses_escaped_trashinfo() {
         let text =

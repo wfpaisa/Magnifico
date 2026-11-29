@@ -1,4 +1,4 @@
-//! Persistent storage for application configuration and rules.
+//! Almacenamiento persistente de la configuración y las reglas de la aplicación.
 
 use crate::models::{AppRule, AppSettings, BrowserRule, BrowserType, CustomRule, SystemRule};
 use serde::{de::DeserializeOwned, Serialize};
@@ -48,28 +48,38 @@ pub enum StorageError {
 pub type StorageResult<T> = Result<T, StorageError>;
 
 pub trait Enableable {
+    /// Consulta si el elemento está habilitado para incluirlo en las operaciones
+    /// correspondientes.
     fn is_enabled(&self) -> bool;
 }
 
 impl Enableable for BrowserRule {
+    /// Consulta si el elemento está habilitado para incluirlo en las operaciones
+    /// correspondientes.
     fn is_enabled(&self) -> bool {
         self.enabled
     }
 }
 
 impl Enableable for AppRule {
+    /// Consulta si el elemento está habilitado para incluirlo en las operaciones
+    /// correspondientes.
     fn is_enabled(&self) -> bool {
         self.enabled
     }
 }
 
 impl Enableable for CustomRule {
+    /// Consulta si el elemento está habilitado para incluirlo en las operaciones
+    /// correspondientes.
     fn is_enabled(&self) -> bool {
         self.enabled
     }
 }
 
 impl Enableable for SystemRule {
+    /// Consulta si el elemento está habilitado para incluirlo en las operaciones
+    /// correspondientes.
     fn is_enabled(&self) -> bool {
         self.enabled
     }
@@ -82,17 +92,20 @@ pub struct Storage {
     app_rules: RwLock<Vec<AppRule>>,
     custom_rules: RwLock<Vec<CustomRule>>,
     system_rules: RwLock<Vec<SystemRule>>,
-    /// Bumped only when a scan taken earlier no longer matches the rules or
-    /// the settings that choose which files are cleaned.
+    /// Se incrementa solo cuando un análisis previo ya no coincide con las reglas
+    /// o los ajustes que deciden qué archivos se limpian.
     revision: AtomicU64,
 }
 
 impl Storage {
-    /// Folder where the app keeps its settings and rules.
+    /// Resuelve el directorio de datos del usuario para guardar los archivos persistentes de
+    /// Magnífico.
     pub fn data_dir() -> PathBuf {
         Self::resolve_config_dir(dirs::home_dir().as_deref(), Path::new("."))
     }
 
+    /// Inicializa el estado y las dependencias de este componente para gestionar el
+    /// almacenamiento de preferencias y reglas.
     pub fn new() -> Self {
         let config_dir = Self::data_dir();
 
@@ -116,6 +129,7 @@ impl Storage {
         storage
     }
 
+    /// Determina y prepara el directorio de configuración para centralizar la persistencia.
     fn resolve_config_dir(home: Option<&Path>, fallback_base: &Path) -> PathBuf {
         match home {
             Some(home) => home.join(".local/share").join(CONFIG_DIR_NAME),
@@ -126,6 +140,8 @@ impl Storage {
         }
     }
 
+    /// Carga preferencias y reglas al iniciar y registra los fallos para facilitar su
+    /// diagnóstico.
     fn load_all_with_logging(&self) {
         if let Err(e) = self.load_settings() {
             Self::log_load_fallback("settings", &e);
@@ -144,6 +160,8 @@ impl Storage {
         }
     }
 
+    /// Registra el uso de valores de respaldo para hacer visible una carga de configuración
+    /// fallida.
     fn log_load_fallback(context: &str, error: &StorageError) {
         if matches!(
             error,
@@ -156,6 +174,7 @@ impl Storage {
         }
     }
 
+    /// Lee y deserializa un archivo en el estado compartido para recuperar datos persistidos.
     fn load_into<T: DeserializeOwned>(
         &self,
         path: &PathBuf,
@@ -199,6 +218,7 @@ impl Storage {
         Ok(())
     }
 
+    /// Serializa el estado compartido en disco para conservarlo entre ejecuciones.
     fn save_from<T: Serialize>(
         &self,
         path: &PathBuf,
@@ -256,6 +276,8 @@ impl Storage {
         Ok(())
     }
 
+    /// Obtiene una copia bajo bloqueo para consultar el estado sin exponer la sincronización
+    /// interna.
     fn get_clone<T: Clone>(&self, lock: &RwLock<T>, context: &str) -> StorageResult<T> {
         lock.read()
             .map(|guard| guard.clone())
@@ -264,6 +286,8 @@ impl Storage {
             })
     }
 
+    /// Modifica y guarda el estado bajo su mecanismo de sincronización para coordinar escritura
+    /// y revisión.
     fn update_and_save<T: Serialize + Clone, F>(
         &self,
         lock: &RwLock<T>,
@@ -285,17 +309,19 @@ impl Storage {
                 self.revision.fetch_add(1, Ordering::SeqCst);
             }
         }
-        // A failed write keeps the change in memory. The UI has already shown
-        // it, so rolling back would make the app act on a choice the user
-        // just undid (for example, cleaning cookies after switching them off).
+        // Un fallo de escritura conserva el cambio en memoria. La interfaz ya lo
+        // mostró, así que revertirlo haría que la aplicación actuara sobre una
+        // elección que el usuario acaba de deshacer (por ejemplo, limpiar cookies
+        // después de desactivarlas).
         self.save_from(path, lock, context)
     }
 
-    /// Revision of the rules and settings that decide what gets cleaned.
+    /// Devuelve la revisión de las reglas para detectar resultados de análisis obsoletos.
     pub fn revision(&self) -> u64 {
         self.revision.load(Ordering::SeqCst)
     }
 
+    /// Cuenta los elementos habilitados para resumir cuántas reglas están activas.
     fn count_enabled<T: Enableable>(&self, lock: &RwLock<Vec<T>>, context: &str) -> usize {
         lock.read()
             .map(|guard| guard.iter().filter(|r| r.is_enabled()).count())
@@ -305,18 +331,22 @@ impl Storage {
             })
     }
 
+    /// Construye la ruta del archivo de las preferencias para centralizar su ubicación.
     fn settings_path(&self) -> PathBuf {
         self.config_dir.join("settings.json")
     }
 
+    /// Carga las preferencias desde disco para restaurar el estado persistido.
     fn load_settings(&self) -> StorageResult<()> {
         self.load_into(&self.settings_path(), &self.settings, "settings")
     }
 
+    /// Guarda las preferencias en disco para conservar los cambios entre ejecuciones.
     pub fn save_settings(&self) -> StorageResult<()> {
         self.save_from(&self.settings_path(), &self.settings, "settings")
     }
 
+    /// Devuelve una copia de las preferencias para consultar el estado compartido.
     pub fn get_settings(&self) -> AppSettings {
         let mut settings = self
             .get_clone(&self.settings, "settings")
@@ -328,6 +358,7 @@ impl Storage {
         settings
     }
 
+    /// Actualiza y guarda las preferencias para aplicar los cambios y mantener su persistencia.
     pub fn update_settings<F>(&self, f: F) -> StorageResult<()>
     where
         F: FnOnce(&mut AppSettings),
@@ -354,10 +385,13 @@ impl Storage {
         )
     }
 
+    /// Construye la ruta del archivo de las reglas de navegadores para centralizar su
+    /// ubicación.
     fn browser_rules_path(&self) -> PathBuf {
         self.config_dir.join("browser_rules.json")
     }
 
+    /// Carga las reglas de navegadores desde disco para restaurar el estado persistido.
     fn load_browser_rules(&self) -> StorageResult<()> {
         self.load_into(
             &self.browser_rules_path(),
@@ -365,9 +399,10 @@ impl Storage {
             "browser_rules",
         )?;
 
-        // Reconcile saved rules with the current browser/data-type catalog so
-        // upgrades gain new cleanup choices without discarding prior choices.
-        // Rules for browsers no longer detected are switched off.
+        // Concilia las reglas guardadas con el catálogo actual de navegadores y
+        // tipos de datos, para que las actualizaciones incorporen nuevas opciones
+        // de limpieza sin descartar las elecciones previas. Las reglas de
+        // navegadores que ya no se detectan se desactivan.
         let installed: std::collections::HashSet<BrowserType> = BrowserType::all()
             .iter()
             .copied()
@@ -409,6 +444,7 @@ impl Storage {
         Ok(())
     }
 
+    /// Guarda las reglas de navegadores en disco para conservar los cambios entre ejecuciones.
     pub fn save_browser_rules(&self) -> StorageResult<()> {
         self.save_from(
             &self.browser_rules_path(),
@@ -417,6 +453,7 @@ impl Storage {
         )
     }
 
+    /// Devuelve una copia de las reglas de navegadores para consultar el estado compartido.
     pub fn get_browser_rules(&self) -> Vec<BrowserRule> {
         self.get_clone(&self.browser_rules, "browser_rules")
             .unwrap_or_else(|e| {
@@ -425,6 +462,8 @@ impl Storage {
             })
     }
 
+    /// Actualiza y guarda las reglas de navegadores para aplicar los cambios y mantener su
+    /// persistencia.
     pub fn update_browser_rules<F>(&self, f: F) -> StorageResult<()>
     where
         F: FnOnce(&mut Vec<BrowserRule>),
@@ -438,13 +477,16 @@ impl Storage {
         )
     }
 
+    /// Construye la ruta del archivo de las reglas de aplicaciones para centralizar su
+    /// ubicación.
     fn app_rules_path(&self) -> PathBuf {
         self.config_dir.join("app_rules.json")
     }
 
+    /// Carga las reglas de aplicaciones desde disco para restaurar el estado persistido.
     fn load_app_rules(&self) -> StorageResult<()> {
         self.load_into(&self.app_rules_path(), &self.app_rules, "app_rules")?;
-        // Built-in rules added in a newer version show up switched off.
+        // Las reglas integradas añadidas en una versión más reciente aparecen desactivadas.
         if let Ok(mut rules) = self.app_rules.write() {
             for rule in AppRule::defaults() {
                 if !rules.iter().any(|r| r.builtin && r.path == rule.path) {
@@ -455,10 +497,12 @@ impl Storage {
         Ok(())
     }
 
+    /// Guarda las reglas de aplicaciones en disco para conservar los cambios entre ejecuciones.
     pub fn save_app_rules(&self) -> StorageResult<()> {
         self.save_from(&self.app_rules_path(), &self.app_rules, "app_rules")
     }
 
+    /// Devuelve una copia de las reglas de aplicaciones para consultar el estado compartido.
     pub fn get_app_rules(&self) -> Vec<AppRule> {
         self.get_clone(&self.app_rules, "app_rules")
             .unwrap_or_else(|e| {
@@ -467,6 +511,8 @@ impl Storage {
             })
     }
 
+    /// Actualiza y guarda las reglas de aplicaciones para aplicar los cambios y mantener su
+    /// persistencia.
     pub fn update_app_rules<F>(&self, f: F) -> StorageResult<()>
     where
         F: FnOnce(&mut Vec<AppRule>),
@@ -480,10 +526,13 @@ impl Storage {
         )
     }
 
+    /// Construye la ruta del archivo de las reglas personalizadas para centralizar su
+    /// ubicación.
     fn custom_rules_path(&self) -> PathBuf {
         self.config_dir.join("custom_rules.json")
     }
 
+    /// Carga las reglas personalizadas desde disco para restaurar el estado persistido.
     fn load_custom_rules(&self) -> StorageResult<()> {
         self.load_into(
             &self.custom_rules_path(),
@@ -492,6 +541,7 @@ impl Storage {
         )
     }
 
+    /// Guarda las reglas personalizadas en disco para conservar los cambios entre ejecuciones.
     pub fn save_custom_rules(&self) -> StorageResult<()> {
         self.save_from(
             &self.custom_rules_path(),
@@ -500,6 +550,7 @@ impl Storage {
         )
     }
 
+    /// Devuelve una copia de las reglas personalizadas para consultar el estado compartido.
     pub fn get_custom_rules(&self) -> Vec<CustomRule> {
         self.get_clone(&self.custom_rules, "custom_rules")
             .unwrap_or_else(|e| {
@@ -508,6 +559,8 @@ impl Storage {
             })
     }
 
+    /// Actualiza y guarda las reglas personalizadas para aplicar los cambios y mantener su
+    /// persistencia.
     pub fn update_custom_rules<F>(&self, f: F) -> StorageResult<()>
     where
         F: FnOnce(&mut Vec<CustomRule>),
@@ -521,10 +574,12 @@ impl Storage {
         )
     }
 
+    /// Construye la ruta del archivo de las reglas del sistema para centralizar su ubicación.
     fn system_rules_path(&self) -> PathBuf {
         self.config_dir.join("system_rules.json")
     }
 
+    /// Carga las reglas del sistema desde disco para restaurar el estado persistido.
     fn load_system_rules(&self) -> StorageResult<()> {
         self.load_into(
             &self.system_rules_path(),
@@ -533,6 +588,7 @@ impl Storage {
         )
     }
 
+    /// Guarda las reglas del sistema en disco para conservar los cambios entre ejecuciones.
     pub fn save_system_rules(&self) -> StorageResult<()> {
         self.save_from(
             &self.system_rules_path(),
@@ -541,6 +597,7 @@ impl Storage {
         )
     }
 
+    /// Devuelve una copia de las reglas del sistema para consultar el estado compartido.
     pub fn get_system_rules(&self) -> Vec<SystemRule> {
         self.get_clone(&self.system_rules, "system_rules")
             .unwrap_or_else(|e| {
@@ -549,6 +606,8 @@ impl Storage {
             })
     }
 
+    /// Actualiza y guarda las reglas del sistema para aplicar los cambios y mantener su
+    /// persistencia.
     pub fn update_system_rules<F>(&self, f: F) -> StorageResult<()>
     where
         F: FnOnce(&mut Vec<SystemRule>),
@@ -562,6 +621,7 @@ impl Storage {
         )
     }
 
+    /// Suma las reglas habilitadas de cada categoría para informar del alcance configurado.
     pub fn count_enabled_rules(&self) -> usize {
         let settings = self.get_settings();
         self.count_enabled(&self.browser_rules, "browser_rules")
@@ -572,12 +632,15 @@ impl Storage {
             + usize::from(settings.system_journal_cleanup_enabled)
     }
 
+    /// Expone el directorio de configuración para localizar los archivos persistidos.
     pub fn config_dir(&self) -> &PathBuf {
         &self.config_dir
     }
 }
 
 impl Default for Storage {
+    /// Construye los valores iniciales de este tipo para disponer de una configuración de
+    /// referencia en el almacenamiento de preferencias y reglas.
     fn default() -> Self {
         Self::new()
     }
@@ -589,6 +652,8 @@ mod tests {
     use std::sync::Arc;
     use tempfile::TempDir;
 
+    /// Crea almacenamiento en un directorio temporal para aislar las pruebas de los datos del
+    /// usuario.
     fn create_test_storage() -> (Storage, TempDir) {
         let temp_dir = TempDir::new().unwrap();
         let storage = Storage {
@@ -603,10 +668,12 @@ mod tests {
         (storage, temp_dir)
     }
 
+    /// Verifica que un fallo de guardado conserva el cambio en memoria y aumenta su revisión.
     #[test]
     fn failed_save_keeps_the_change_and_bumps_revision() {
         let dir = TempDir::new().unwrap();
-        // A file where the config directory should be makes every write fail.
+        // Un archivo donde debería estar el directorio de configuración hace que
+        // todas las escrituras fallen.
         let blocked = dir.path().join("not-a-directory");
         fs::write(&blocked, b"").unwrap();
         let storage = Storage {
@@ -630,6 +697,7 @@ mod tests {
         assert_eq!(storage.revision(), 1);
     }
 
+    /// Verifica que los cambios de registro y presentación no invalidan los análisis.
     #[test]
     fn cleanup_bookkeeping_and_presentation_do_not_invalidate_scans() {
         let (storage, _dir) = create_test_storage();
@@ -658,6 +726,7 @@ mod tests {
         assert_eq!(saved.window_size, Some((1000, 700)));
     }
 
+    /// Verifica que solo los ajustes que alteran el análisis invalidan sus resultados.
     #[test]
     fn only_changed_scan_settings_invalidate_results() {
         let changes: [fn(&mut AppSettings); 7] = [
@@ -681,6 +750,7 @@ mod tests {
         }
     }
 
+    /// Verifica que registrar una limpieza no invalida ajustes antiguos ya normalizados.
     #[test]
     fn recording_cleanup_does_not_invalidate_clamped_legacy_settings() {
         let (storage, _dir) = create_test_storage();
@@ -697,6 +767,7 @@ mod tests {
         assert_eq!(storage.get_settings().log_retention_days, 1);
     }
 
+    /// Verifica que guardar reglas sin cambios no invalida los resultados.
     #[test]
     fn unchanged_rules_do_not_invalidate_results() {
         let (storage, _dir) = create_test_storage();
@@ -717,6 +788,7 @@ mod tests {
         assert_eq!(storage.revision(), 2);
     }
 
+    /// Verifica que las preferencias se recuperan después de guardarlas.
     #[test]
     fn test_settings_roundtrip() {
         let (storage, _dir) = create_test_storage();
@@ -738,6 +810,7 @@ mod tests {
             .all(|entry| !entry.file_name().to_string_lossy().ends_with(".tmp")));
     }
 
+    /// Verifica que la configuración dañada se conserva para poder recuperarla.
     #[test]
     fn corrupt_configuration_is_preserved_for_recovery() {
         let (storage, _dir) = create_test_storage();
@@ -758,6 +831,8 @@ mod tests {
         assert_eq!(fs::read_to_string(backups[0].path()).unwrap(), "{truncated");
     }
 
+    /// Verifica que las reglas personalizadas pueden crearse, consultarse, modificarse y
+    /// eliminarse.
     #[test]
     fn test_custom_rules_crud() {
         let (storage, _dir) = create_test_storage();
@@ -792,6 +867,7 @@ mod tests {
         assert!(storage.get_custom_rules().is_empty());
     }
 
+    /// Verifica que el almacenamiento restaura los datos guardados en disco.
     #[test]
     fn test_load_from_disk() {
         let (storage, dir) = create_test_storage();
@@ -817,6 +893,7 @@ mod tests {
         assert!(settings.verbose_logging);
     }
 
+    /// Verifica que el resumen cuenta únicamente las reglas habilitadas.
     #[test]
     fn test_count_enabled_rules() {
         let (storage, _dir) = create_test_storage();
@@ -842,6 +919,7 @@ mod tests {
         assert_eq!(storage.count_enabled_rules(), 2);
     }
 
+    /// Verifica que los accesos concurrentes al almacenamiento mantienen su consistencia.
     #[test]
     fn test_concurrent_access() {
         let (storage, _dir) = create_test_storage();
@@ -867,6 +945,7 @@ mod tests {
         assert_eq!(storage.get_custom_rules().len(), 10);
     }
 
+    /// Verifica que la configuración se ubica bajo el directorio de datos del usuario.
     #[test]
     fn config_dir_lives_under_the_home_data_folder() {
         let home = Path::new("/home/user");

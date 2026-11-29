@@ -1,5 +1,3 @@
-// Linux inventory inspired by Purge AppUninstallScanner.swift (MIT,
-// © 2026 Jithin Sabu). See THIRD_PARTY_LICENSES.md.
 use super::{
     app_leftovers::{self, AppLeftover, Status},
     storage_analyzer::{StorageNodeKind, TrashTarget},
@@ -19,6 +17,8 @@ pub enum FlatpakInstallation {
     System,
 }
 impl FlatpakInstallation {
+    /// Indica la opción de ámbito de instalación para dirigir las órdenes al inventario
+    /// correcto.
     fn flag(self) -> &'static str {
         match self {
             Self::User => "--user",
@@ -49,13 +49,16 @@ pub struct InstalledApp {
     pub data_bytes: u64,
     pub removal: Removal,
     pub targets: Vec<TrashTarget>,
-    /// Caches, settings and saved data; removed only when the user agrees.
+    /// Cachés, ajustes y datos guardados; solo se retiran si el usuario lo acepta.
     pub data_targets: Vec<TrashTarget>,
 }
 impl InstalledApp {
+    /// Obtiene el tamaño asociado a la aplicación para estimar el espacio de su desinstalación.
     pub fn size(&self) -> u64 {
         self.bytes.saturating_add(self.data_bytes)
     }
+    /// Indica si la operación requiere privilegios para preparar la autorización
+    /// correspondiente.
     pub fn admin(&self) -> bool {
         matches!(self.removal, Removal::Native { .. } | Removal::Snap(_))
             || matches!(
@@ -66,9 +69,12 @@ impl InstalledApp {
                 }
             )
     }
+    /// Comprueba si la aplicación admite la operación ofrecida para evitar selecciones no
+    /// ejecutables.
     pub fn selectable(&self) -> bool {
         !matches!(self.removal, Removal::Unavailable)
     }
+    /// Identifica el origen de instalación para informar cómo se gestionará la aplicación.
     pub fn source(&self) -> &'static str {
         match self.removal {
             Removal::Flatpak {
@@ -91,6 +97,8 @@ impl InstalledApp {
             Removal::Unavailable => "Removal unavailable",
         }
     }
+    /// Construye la orden de desinstalación según el origen y el ámbito para retirar la
+    /// aplicación seleccionada.
     pub fn command(&self) -> Option<Vec<String>> {
         let args: Vec<String> = match &self.removal {
             Removal::Flatpak { installation, id } => vec![
@@ -138,6 +146,7 @@ impl InstalledApp {
         }
     }
 }
+/// Ejecuta la consulta externa y recoge su salida para interpretar el inventario del sistema.
 fn output(program: &str, args: &[&str]) -> Option<String> {
     let out = Command::new(format!("/usr/bin/{program}"))
         .args(args)
@@ -149,6 +158,7 @@ fn output(program: &str, args: &[&str]) -> Option<String> {
         .success()
         .then(|| String::from_utf8_lossy(&out.stdout).trim().to_owned())
 }
+/// Mide un árbol de aplicación para estimar su ocupación sin duplicar el inventario.
 fn size_tree(path: &Path, cancel: &AtomicBool) -> u64 {
     let mut inodes = HashSet::new();
     walkdir::WalkDir::new(path)
@@ -161,6 +171,8 @@ fn size_tree(path: &Path, cancel: &AtomicBool) -> u64 {
         .map(|m| m.len())
         .sum()
 }
+/// Construye un objetivo de desinstalación con su identidad y ámbito para presentarlo al
+/// usuario.
 fn target(path: &Path, bytes: u64) -> Option<TrashTarget> {
     let m = fs::symlink_metadata(path).ok()?;
     if m.file_type().is_symlink() {
@@ -178,8 +190,8 @@ fn target(path: &Path, bytes: u64) -> Option<TrashTarget> {
         },
     })
 }
-/// Owners and installed sizes of many launchers in two pacman calls. Asking
-/// per launcher took about 0.25 s each, or 15 s for 100 apps.
+/// Consulta propietarios y tamaños de todos los lanzadores en dos órdenes pacman para evitar
+/// una consulta costosa por aplicación.
 fn pacman_owners(paths: &[PathBuf]) -> Option<HashMap<PathBuf, (String, u64)>> {
     if !Path::new("/usr/bin/pacman").is_file() {
         return None;
@@ -190,7 +202,7 @@ fn pacman_owners(paths: &[PathBuf]) -> Option<HashMap<PathBuf, (String, u64)>> {
         return Some(owners);
     }
     let run = |args: &[&str]| {
-        // Unowned paths make pacman fail while it still lists the others.
+        // Las rutas sin propietario hacen fallar a pacman aunque siga listando las demás.
         Command::new("/usr/bin/pacman")
             .args(args)
             .env("LC_ALL", "C")
@@ -242,6 +254,7 @@ fn pacman_owners(paths: &[PathBuf]) -> Option<HashMap<PathBuf, (String, u64)>> {
     }
     Some(owners)
 }
+/// Resuelve el paquete propietario para vincular una aplicación con su gestor de instalación.
 fn owner(
     desktop: &Path,
     pacman: Option<&HashMap<PathBuf, (String, u64)>>,
@@ -277,6 +290,7 @@ fn owner(
     }
     None
 }
+/// Interpreta una cantidad de almacenamiento para convertirla a bytes contabilizables.
 fn parse_size(value: &str) -> u64 {
     let value = value.replace(',', ".");
     let split = value
@@ -295,6 +309,8 @@ fn parse_size(value: &str) -> u64 {
     };
     (n * factor) as u64
 }
+/// Inventaría aplicaciones de los orígenes admitidos, conserva su ámbito y elimina duplicados
+/// para ofrecer desinstalaciones revisables.
 pub fn scan(home: &Path, data: &[AppLeftover], cancel: &AtomicBool) -> Vec<InstalledApp> {
     let mut apps = Vec::new();
     let mut ids = HashSet::new();
@@ -414,8 +430,8 @@ pub fn scan(home: &Path, data: &[AppLeftover], cancel: &AtomicBool) -> Vec<Insta
             )
         {
             app.removal = Removal::Trash;
-            // Only the launcher and an explicitly named AppImage belong to a
-            // desktop entry. Never infer an arbitrary executable or directory.
+            // Solo el lanzador y un AppImage nombrado explícitamente pertenecen a la
+            // entrada desktop. Nunca inferir un ejecutable o directorio arbitrario.
             if let Some(t) = target(&path, fs::metadata(&path).map(|m| m.len()).unwrap_or(0)) {
                 app.bytes += t.size;
                 app.targets.push(t);
@@ -505,7 +521,7 @@ pub fn scan(home: &Path, data: &[AppLeftover], cancel: &AtomicBool) -> Vec<Insta
                 }
             }
         }
-        // Flatpak data may not appear in the conservative leftover index.
+        // Los datos de Flatpak pueden no aparecer en el índice conservador de restos.
         if let Removal::Flatpak { id, .. } = &app.removal {
             let path = home.join(".var/app").join(id);
             if !claimed.contains(&path) && path.is_dir() {
@@ -521,10 +537,12 @@ pub fn scan(home: &Path, data: &[AppLeftover], cancel: &AtomicBool) -> Vec<Insta
     apps.sort_by_key(|a| a.name.to_lowercase());
     apps
 }
+/// Reconoce archivos AppImage para incluir aplicaciones portables en el inventario.
 fn is_appimage(path: &Path) -> bool {
     path.extension()
         .is_some_and(|e| e.eq_ignore_ascii_case("appimage"))
 }
+/// Valida el identificador de paquete antes de incorporarlo a una orden de desinstalación.
 fn valid_package(name: &str) -> bool {
     !name.is_empty()
         && !name.starts_with('-')
@@ -532,12 +550,15 @@ fn valid_package(name: &str) -> bool {
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || "+-._:@".contains(c))
 }
-/// Commands run without a shell; data moves only after a successful uninstall.
+/// Los comandos se ejecutan sin shell; los datos solo se mueven tras una desinstalación
+/// exitosa.
 pub struct UninstallOutcome {
     pub update: super::removal_update::RemovalUpdate,
     pub errors: Vec<String>,
 }
 
+/// Ejecuta la desinstalación de los objetivos seleccionados y comunica el avance y los fallos
+/// individuales.
 pub fn uninstall_with_progress(
     home: &Path,
     app: &InstalledApp,
@@ -586,6 +607,7 @@ pub fn uninstall_with_progress(
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// Verifica que el inventario deduplica AppImages y conserva el ámbito de sus lanzadores.
     #[test]
     fn user_inventory_deduplicates_appimages_and_keeps_launcher_scope() {
         if std::env::var_os("MAGNIFICO_UNINSTALL_FIXTURE").is_none() {
@@ -653,6 +675,7 @@ mod tests {
         assert_eq!(launcher.targets[0].path, desktop.join("launcher.desktop"));
         assert!(!apps.iter().any(|a| a.name == "Hidden App"));
     }
+    /// Verifica que las aplicaciones Flatpak conservan su ámbito y sus permisos.
     #[test]
     fn flatpak_user_and_system_keep_their_installation_and_permissions() {
         for installation in [FlatpakInstallation::User, FlatpakInstallation::System] {
@@ -685,6 +708,7 @@ mod tests {
             );
         }
     }
+    /// Verifica que los tamaños y argumentos de paquete se interpretan y validan correctamente.
     #[test]
     fn sizes_and_package_arguments() {
         assert_eq!(parse_size("1.5 GB"), 1_500_000_000);
