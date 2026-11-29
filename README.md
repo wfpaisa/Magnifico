@@ -1,6 +1,6 @@
 # Magnífico
 
-Magnífico is a native Linux application for safely reclaiming disk space. Built with Rust, GTK 4, and libadwaita, it provides a clean GNOME-style interface for reviewing and removing browser data, application caches, temporary files, logs, and other unnecessary data.
+Magnífico is a native Linux application for safely reclaiming disk space. Built with Rust, GTK 4, and libadwaita widgets with its own custom theme, it provides a clean interface for reviewing and removing browser data, application caches, temporary files, logs, and other unnecessary data.
 
 Made for Linux with the GNOME desktop (developed on Fedora and Arch Linux).
 
