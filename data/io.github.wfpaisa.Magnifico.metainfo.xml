@@ -59,6 +59,28 @@
   </screenshots>
 
   <releases>
+    <release version="1.0.5" date="2026-11-29">
+      <description>
+        <ul>
+          <li>Initial commit: Magnífico 1.0.0</li>
+          <li>Add install script and README install section</li>
+          <li>Detect real blur support, fix AppImage theme override, add packaging tools, release 1.0.1</li>
+          <li>Add tray icons for menu actions and update packaging scripts</li>
+          <li>Implement removal updates and improve UI responsiveness in review and uninstaller pages</li>
+          <li>Release 1.0.2</li>
+          <li>Refactor UI components and introduce selection bus for tracking selected bytes</li>
+          <li>Release 1.0.3</li>
+          <li>Actualizar imagen de la aplicación en la documentación</li>
+          <li>Actualizar imagen de la aplicación en la documentación</li>
+          <li>Actualizar descripción de la aplicación en el README.md para incluir detalles sobre el tema personalizado.</li>
+          <li>Agregar traducciones para datos de aplicaciones Flatpak eliminadas en varios archivos de idioma y actualizar la lógica de escaneo en el código fuente.</li>
+          <li>Reuse the last scan on startup and rescan only after cleanup settings change</li>
+          <li>Speed up the full scan</li>
+          <li>Release 1.0.4</li>
+          <li>Use the same trash count in the confirmation dialog and the cleaner</li>
+        </ul>
+      </description>
+    </release>
     <release version="1.0.4" date="2026-11-29">
       <description>
         <ul>
