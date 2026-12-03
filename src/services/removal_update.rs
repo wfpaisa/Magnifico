@@ -65,7 +65,8 @@ impl From<&super::storage_analyzer::TrashResult> for RemovalUpdate {
         Self {
             paths: result.moved.iter().map(|(path, _)| path.clone()).collect(),
             sizes: result.moved.clone(),
-            trashed_bytes: result.bytes_moved(),
+            freed_bytes: result.deleted_bytes,
+            trashed_bytes: result.bytes_trashed(),
             ..Default::default()
         }
     }

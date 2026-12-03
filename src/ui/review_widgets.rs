@@ -120,3 +120,82 @@ pub async fn removed(
         false
     }
 }
+
+/// Lee la forma de borrar de la configuración. Si no hay ventana, usa la papelera, que se
+/// puede deshacer.
+pub fn removal_method(widget: &impl IsA<gtk4::Widget>) -> crate::models::RemovalMethod {
+    widget
+        .root()
+        .and_downcast::<gtk4::Window>()
+        .and_downcast::<super::MainWindow>()
+        .and_then(|window| window.storage())
+        .map_or(crate::models::RemovalMethod::Trash, |storage| {
+            storage.get_settings().removal_method
+        })
+}
+
+/// Texto del diálogo de confirmación según la forma de borrar.
+pub fn removal_notice(method: crate::models::RemovalMethod) -> String {
+    tr(match method {
+        crate::models::RemovalMethod::Trash => "Selected files will be moved to Trash.",
+        crate::models::RemovalMethod::Permanent => {
+            "Selected files will be permanently deleted. This cannot be undone."
+        }
+        crate::models::RemovalMethod::Secure => {
+            "Selected files will be overwritten and deleted. This cannot be undone."
+        }
+    })
+}
+
+/// Línea del informe con lo retirado: movido a la papelera o borrado.
+pub fn removed_line(result: &crate::services::TrashResult) -> String {
+    let mut lines = Vec::new();
+    if result.bytes_trashed() > 0 {
+        lines.push(crate::i18n::tr_args(
+            "Moved {size} to Trash.",
+            &[("{size}", &size(result.bytes_trashed()))],
+        ));
+    }
+    if result.deleted_bytes > 0 || lines.is_empty() {
+        lines.push(crate::i18n::tr_args(
+            "Deleted {size}.",
+            &[("{size}", &size(result.deleted_bytes))],
+        ));
+    }
+    lines.join("\n")
+}
+
+/// Si la papelera no tuvo espacio para algunos objetivos, pregunta si se borran sin ella y,
+/// con permiso, los borra y los suma al resultado. Sin permiso quedan como fallidos.
+pub async fn retry_without_trash(
+    widget: &impl IsA<gtk4::Widget>,
+    result: &mut crate::services::TrashResult,
+) {
+    if result.no_space.is_empty() {
+        return;
+    }
+    let bytes = result.no_space.iter().map(|(_, t)| t.size).sum();
+    if !super::dialogs::confirm_delete_without_trash(widget, result.no_space.len(), Some(bytes))
+        .await
+    {
+        result.give_up_no_space();
+        return;
+    }
+    let pending = std::mem::take(&mut result.no_space);
+    let (tx, rx) = async_channel::bounded(1);
+    std::thread::spawn(move || {
+        let mut retried = crate::services::TrashResult::default();
+        for (root, target) in pending {
+            retried.merge(crate::services::remove_with_progress(
+                &root,
+                std::slice::from_ref(&target),
+                crate::models::RemovalMethod::Permanent,
+                None,
+            ));
+        }
+        let _ = tx.send_blocking(retried);
+    });
+    if let Ok(retried) = rx.recv().await {
+        result.merge(retried);
+    }
+}

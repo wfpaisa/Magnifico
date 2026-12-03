@@ -93,3 +93,45 @@ pub fn message_dialog(
     prepare_window(&dialog);
     dialog
 }
+
+/// Pregunta si lo que no cupo en la papelera porque el disco está lleno se borra sin pasar
+/// por ella. Devuelve `true` solo si el usuario lo autoriza.
+pub async fn confirm_delete_without_trash(
+    widget: &impl IsA<gtk4::Widget>,
+    count: usize,
+    bytes: Option<u64>,
+) -> bool {
+    let parent = widget.root().and_downcast::<gtk4::Window>();
+    let mut body = crate::i18n::tr_args(
+        "{count} items could not be moved to Trash because the disk is full.",
+        &[("{count}", &crate::i18n::format_count(count))],
+    );
+    if let Some(bytes) = bytes {
+        body.push(' ');
+        body.push_str(&crate::i18n::tr_args(
+            "Deleting them without Trash frees {size} right away, but they cannot be restored.",
+            &[("{size}", &bytesize::ByteSize(bytes).to_string())],
+        ));
+    } else {
+        body.push(' ');
+        body.push_str(&crate::i18n::tr(
+            "Deleting them without Trash frees the space right away, but they cannot be restored.",
+        ));
+    }
+    let dialog = message_dialog(
+        parent.as_ref(),
+        &crate::i18n::tr("Not Enough Space for Trash"),
+        &body,
+    );
+    dialog.add_response("cancel", &crate::i18n::tr("Cancel"));
+    dialog.add_response("delete", &crate::i18n::tr("Delete Without Trash"));
+    dialog.set_response_appearance("delete", adw::ResponseAppearance::Destructive);
+    dialog.set_default_response(Some("cancel"));
+    dialog.set_close_response("cancel");
+    let (tx, rx) = async_channel::bounded(1);
+    dialog.connect_response(None, move |_, response| {
+        let _ = tx.try_send(response == "delete");
+    });
+    dialog.present();
+    rx.recv().await.unwrap_or(false)
+}

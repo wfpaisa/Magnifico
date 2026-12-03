@@ -800,13 +800,13 @@ impl DashboardPage {
                 Box::new(move || {
                     if let Some(page) = page.upgrade() {
                         page.imp().limit_approved.set(false);
-                        page.execute_clean_parts(&private, Some(bulk), true, true);
+                        page.execute_clean_parts(&private, Some(bulk), true, true, false);
                     }
                 }),
             );
             return;
         }
-        self.execute_clean_parts(&private, Some(bulk), true, approved);
+        self.execute_clean_parts(&private, Some(bulk), true, approved, false);
     }
 
     /// Rechaza resultados anteriores a un cambio de reglas para impedir limpiar una selección
@@ -1026,7 +1026,7 @@ impl DashboardPage {
     /// Ejecuta la limpieza de reglas con el nivel de interacción indicado para compartir el
     /// flujo manual y automático.
     fn execute_clean(&self, scan_result: &ScanResult, interactive: bool) {
-        self.execute_clean_parts(scan_result, None, interactive, false);
+        self.execute_clean_parts(scan_result, None, interactive, false, false);
     }
 
     /// Coordina la limpieza por tipos de datos, limita la concurrencia y registra sus
@@ -1037,6 +1037,7 @@ impl DashboardPage {
         bulk: Option<ScanResult>,
         interactive: bool,
         lift_limits: bool,
+        skip_trash: bool,
     ) {
         let bulk = bulk.unwrap_or_default();
         let storage = self.imp().storage.borrow().as_ref().unwrap().clone();
@@ -1052,9 +1053,18 @@ impl DashboardPage {
             } else {
                 settings.max_size_per_operation
             },
-            removal_method: settings.removal_method,
+            // Con el disco lleno, el usuario autorizó borrar sin papelera.
+            removal_method: if skip_trash
+                && settings.removal_method == crate::models::RemovalMethod::Trash
+            {
+                crate::models::RemovalMethod::Permanent
+            } else {
+                settings.removal_method
+            },
             secure_browser_data: settings.secure_browser_data,
         };
+        let asks_without_trash =
+            interactive && clean_options.removal_method == crate::models::RemovalMethod::Trash;
 
         // Protegerse contra operaciones concurrentes
         let Some(running_flag) = self.imp().operation_running.borrow().as_ref().cloned() else {
@@ -1302,6 +1312,26 @@ impl DashboardPage {
                 // cambios reales hechos durante la operación sigan marcando los resultados
                 // como obsoletos.
                 page.refresh();
+
+                if asks_without_trash && !result.cancelled && result.files_no_trash_space > 0 {
+                    page.imp().operation_cancel.replace(None);
+                    running_flag.store(false, Ordering::SeqCst);
+                    page.set_operation_controls(false);
+                    if super::dialogs::confirm_delete_without_trash(
+                        &page,
+                        result.files_no_trash_space,
+                        None,
+                    )
+                    .await
+                    {
+                        let mut remaining = log_scan_result.clone();
+                        remaining.remove_cleaned(&cleaned_paths);
+                        if !remaining.is_empty() {
+                            page.execute_clean_parts(&remaining, None, true, lift_limits, true);
+                        }
+                    }
+                    return;
+                }
             }
             page.imp().operation_cancel.replace(None);
             running_flag.store(false, Ordering::SeqCst);

@@ -1197,16 +1197,29 @@ impl StorageAnalyzerPage {
             })
             .collect();
         let page = self.downgrade();
+        let method = super::review_widgets::removal_method(self);
+        let trash = method == crate::models::RemovalMethod::Trash;
         super::removal_dialog::present(
             self,
-            "Move Selected Items to Trash?",
+            if trash {
+                "Move Selected Items to Trash?"
+            } else {
+                "Delete Selected"
+            },
             cards,
-            true,
-            &tr("Folders include all contents. Items can be restored from Trash."),
+            trash,
+            &if trash {
+                tr("Folders include all contents. Items can be restored from Trash.")
+            } else {
+                super::review_widgets::removal_notice(method)
+            },
             move |picked| {
                 if let Some(picked) = picked {
                     if let Some(page) = page.upgrade() {
-                        page.start_trash_operation(super::removal_dialog::pick(selected, &picked));
+                        page.start_trash_operation(
+                            super::removal_dialog::pick(selected, &picked),
+                            method,
+                        );
                     }
                 }
             },
@@ -1215,7 +1228,11 @@ impl StorageAnalyzerPage {
 
     /// Ejecuta el traslado de los objetivos revisados y recoge el progreso para actualizar la
     /// vista.
-    fn start_trash_operation(&self, selected: Vec<StorageNode>) {
+    fn start_trash_operation(
+        &self,
+        selected: Vec<StorageNode>,
+        method: crate::models::RemovalMethod,
+    ) {
         let Some(scan_root) = self.imp().scan_root.borrow().clone() else {
             return;
         };
@@ -1242,8 +1259,12 @@ impl StorageAnalyzerPage {
             progress.clone(),
         );
         crate::runtime().spawn_blocking(move || {
-            let result =
-                crate::services::move_to_trash_with_progress(&scan_root, &targets, Some(&progress));
+            let result = crate::services::remove_with_progress(
+                &scan_root,
+                &targets,
+                method,
+                Some(&progress),
+            );
             let _ = sender.send_blocking(result);
         });
 
@@ -1251,7 +1272,7 @@ impl StorageAnalyzerPage {
         glib::spawn_future_local(async move {
             let received = receiver.recv().await;
             screen.close();
-            let Ok(result) = received else {
+            let Ok(mut result) = received else {
                 page.set_operation_running(false);
                 page.set_controls_for_operation(false, "Scan Again");
                 page.show_info_dialog(
@@ -1260,6 +1281,7 @@ impl StorageAnalyzerPage {
                 );
                 return;
             };
+            super::review_widgets::retry_without_trash(&page, &mut result).await;
             page.set_operation_running(false);
             page.set_controls_for_operation(false, "Scan Again");
             if !result.moved.is_empty()
@@ -1277,7 +1299,11 @@ impl StorageAnalyzerPage {
                 .map(|(path, reason)| format!("\n{}: {}", path.display(), reason))
                 .collect::<String>();
             let message = tr_args(
-                "Moved {moved} {item_word} ({size}) to Trash.\n{failed} items failed.{details}",
+                if result.deleted_bytes == 0 {
+                    "Moved {moved} {item_word} ({size}) to Trash.\n{failed} items failed.{details}"
+                } else {
+                    "Deleted {moved} {item_word} ({size}).\n{failed} items failed.{details}"
+                },
                 &[
                     ("{moved}", &crate::i18n::format_count(moved)),
                     (

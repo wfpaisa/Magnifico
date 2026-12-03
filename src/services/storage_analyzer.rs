@@ -10,6 +10,8 @@ use std::time::SystemTime;
 use thiserror::Error;
 use walkdir::WalkDir;
 
+use crate::models::RemovalMethod;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StorageNodeKind {
     File,
@@ -389,6 +391,11 @@ impl From<&StorageNode> for TrashTarget {
 pub struct TrashResult {
     pub moved: Vec<(PathBuf, u64)>,
     pub failed: Vec<(PathBuf, String)>,
+    /// Bytes de `moved` que se borraron sin pasar por la papelera.
+    pub deleted_bytes: u64,
+    /// Objetivos que no cupieron en la papelera porque el disco está lleno, con la carpeta
+    /// raíz con la que se revalidan. No aparecen en `failed`: se pueden reintentar sin papelera.
+    pub no_space: Vec<(PathBuf, TrashTarget)>,
 }
 
 impl TrashResult {
@@ -396,17 +403,44 @@ impl TrashResult {
     pub fn bytes_moved(&self) -> u64 {
         self.moved.iter().map(|(_, size)| *size).sum()
     }
+
+    /// Bytes que siguen ocupando espacio en la papelera.
+    pub fn bytes_trashed(&self) -> u64 {
+        self.bytes_moved().saturating_sub(self.deleted_bytes)
+    }
+
+    /// Une el resultado de otra operación para informar de todo junto.
+    pub fn merge(&mut self, other: Self) {
+        self.moved.extend(other.moved);
+        self.failed.extend(other.failed);
+        self.deleted_bytes += other.deleted_bytes;
+        self.no_space.extend(other.no_space);
+    }
+
+    /// Pasa los objetivos sin espacio en la papelera a fallidos, para cuando el usuario no
+    /// autoriza borrarlos sin papelera.
+    pub fn give_up_no_space(&mut self) {
+        for (_, target) in self.no_space.drain(..) {
+            self.failed.push((
+                target.path,
+                crate::i18n::tr("Not enough disk space to move it to Trash"),
+            ));
+        }
+    }
 }
 
-/// Revalida los objetivos y los mueve a la papelera informando del avance y de los errores
-/// individuales.
-pub fn move_to_trash_with_progress(
+/// Revalida los objetivos y los retira con la forma de borrar elegida en la configuración,
+/// informando del avance y de los errores individuales. Si la papelera no tiene espacio, deja
+/// el objetivo en `no_space` para que el usuario decida si se borra sin papelera.
+pub fn remove_with_progress(
     scan_root: &Path,
     targets: &[TrashTarget],
+    method: RemovalMethod,
     progress: Option<&super::CleanProgress>,
 ) -> TrashResult {
     let mut result = TrashResult::default();
     let targets = normalize_targets(targets);
+    let cancelled = AtomicBool::new(false);
 
     for target in targets {
         if let Err(reason) = validate_trash_target(scan_root, &target) {
@@ -414,8 +448,21 @@ pub fn move_to_trash_with_progress(
             continue;
         }
 
-        let file = gio::File::for_path(&target.path);
-        match file.trash(None::<&gio::Cancellable>) {
+        let removed = match method {
+            RemovalMethod::Trash => {
+                match gio::File::for_path(&target.path).trash(None::<&gio::Cancellable>) {
+                    Ok(()) => Ok(()),
+                    Err(error) if error.matches(gio::IOErrorEnum::NoSpace) => {
+                        result.no_space.push((scan_root.to_path_buf(), target));
+                        continue;
+                    }
+                    Err(error) => Err(error.to_string()),
+                }
+            }
+            RemovalMethod::Permanent => delete_target(&target, false, &cancelled),
+            RemovalMethod::Secure => delete_target(&target, true, &cancelled),
+        };
+        match removed {
             Ok(()) => {
                 if let Some(progress) = progress {
                     progress
@@ -423,13 +470,47 @@ pub fn move_to_trash_with_progress(
                         .fetch_add(target.size, Ordering::Relaxed);
                     progress.files_done.fetch_add(1, Ordering::Relaxed);
                 }
+                if method != RemovalMethod::Trash {
+                    result.deleted_bytes += target.size;
+                }
                 result.moved.push((target.path, target.size));
             }
-            Err(error) => result.failed.push((target.path, error.to_string())),
+            Err(error) => result.failed.push((target.path, error)),
         }
     }
 
     result
+}
+
+/// Borra un objetivo ya revalidado sin pasar por la papelera. Con `secure`, sobrescribe cada
+/// archivo antes de desenlazarlo. No sigue enlaces simbólicos: solo retira el enlace.
+fn delete_target(target: &TrashTarget, secure: bool, cancelled: &AtomicBool) -> Result<(), String> {
+    let remove_file = |path: &Path| -> std::io::Result<()> {
+        let meta = fs::symlink_metadata(path)?;
+        if secure && meta.file_type().is_file() {
+            super::secure_delete::secure_delete_file(path, &meta, cancelled).map(|_| ())
+        } else {
+            fs::remove_file(path)
+        }
+    };
+    let outcome = if target.kind == StorageNodeKind::Directory {
+        WalkDir::new(&target.path)
+            .follow_links(false)
+            .same_file_system(true)
+            .contents_first(true)
+            .into_iter()
+            .try_for_each(|entry| {
+                let entry = entry.map_err(std::io::Error::from)?;
+                if entry.file_type().is_dir() {
+                    fs::remove_dir(entry.path())
+                } else {
+                    remove_file(entry.path())
+                }
+            })
+    } else {
+        remove_file(&target.path)
+    };
+    outcome.map_err(|error| error.to_string())
 }
 
 /// Elimina rutas repetidas y descendientes de carpetas seleccionadas para no procesar el mismo
@@ -914,5 +995,48 @@ mod tests {
         fs::write(&file, b"replacement").unwrap();
 
         assert!(validate_trash_target(&root, &target).is_err());
+    }
+
+    /// Verifica que «Eliminar» y «Borrado seguro» no pasan por la papelera.
+    #[test]
+    fn permanent_and_secure_removal_skip_the_trash() {
+        let directory = tempfile::tempdir().unwrap();
+        let root = fs::canonicalize(directory.path()).unwrap();
+        let target_of = |path: &Path, kind| {
+            let metadata = fs::metadata(path).unwrap();
+            TrashTarget {
+                path: path.to_path_buf(),
+                kind,
+                size: 10,
+                device: metadata.dev(),
+                inode: metadata.ino(),
+            }
+        };
+        let file = root.join("big.bin");
+        fs::write(&file, b"data").unwrap();
+        let folder = root.join("folder");
+        fs::create_dir_all(folder.join("inner")).unwrap();
+        fs::write(folder.join("inner/a.bin"), b"data").unwrap();
+
+        let result = remove_with_progress(
+            &root,
+            &[target_of(&file, StorageNodeKind::File)],
+            RemovalMethod::Permanent,
+            None,
+        );
+        assert!(result.failed.is_empty(), "{:?}", result.failed);
+        assert_eq!(result.deleted_bytes, 10);
+        assert_eq!(result.bytes_trashed(), 0);
+        assert!(!file.exists());
+
+        let result = remove_with_progress(
+            &root,
+            &[target_of(&folder, StorageNodeKind::Directory)],
+            RemovalMethod::Secure,
+            None,
+        );
+        assert!(result.failed.is_empty(), "{:?}", result.failed);
+        assert_eq!(result.deleted_bytes, 10);
+        assert!(!folder.exists());
     }
 }

@@ -3364,3 +3364,42 @@ msgstr "Vor {minutes} Min. analysiert"
 #: src/ui/overview_page.rs
 msgid "Last scan: {time}"
 msgstr "Letzte Analyse: {time}"
+
+msgid "Not enough disk space to move it to Trash"
+msgstr "Nicht genug Speicherplatz, um es in den Papierkorb zu verschieben"
+
+msgid "{count} items could not be moved to Trash because the disk is full."
+msgstr "{count} Elemente konnten nicht in den Papierkorb verschoben werden, weil der Datenträger voll ist."
+
+msgid "Deleting them without Trash frees {size} right away, but they cannot be restored."
+msgstr "Wenn du sie ohne Papierkorb löschst, werden sofort {size} frei, aber sie lassen sich nicht wiederherstellen."
+
+msgid "Deleting them without Trash frees the space right away, but they cannot be restored."
+msgstr "Wenn du sie ohne Papierkorb löschst, wird der Speicher sofort frei, aber sie lassen sich nicht wiederherstellen."
+
+msgid "Not Enough Space for Trash"
+msgstr "Nicht genug Platz für den Papierkorb"
+
+msgid "Delete Without Trash"
+msgstr "Ohne Papierkorb löschen"
+
+msgid "Selected files will be permanently deleted. This cannot be undone."
+msgstr "Die ausgewählten Dateien werden endgültig gelöscht. Das lässt sich nicht rückgängig machen."
+
+msgid "Selected files will be overwritten and deleted. This cannot be undone."
+msgstr "Die ausgewählten Dateien werden überschrieben und gelöscht. Das lässt sich nicht rückgängig machen."
+
+msgid "Deleted {size}."
+msgstr "{size} gelöscht."
+
+msgid "Deleted {moved} {item_word} ({size}).\n{failed} items failed.{details}"
+msgstr "{moved} {item_word} gelöscht ({size}).\n{failed} Elemente fehlgeschlagen.{details}"
+
+msgid "Review the apps, commands and data below. Listed user files will be permanently deleted. This cannot be undone."
+msgstr "Prüfe die Apps, Befehle und Daten unten. Die aufgeführten Benutzerdateien werden endgültig gelöscht. Das lässt sich nicht rückgängig machen."
+
+msgid "In use by {programs}. Close it before cleaning so it does not fail."
+msgstr "Wird von {programs} verwendet. Schließe es vor dem Bereinigen, damit es nicht abstürzt."
+
+msgid "{title} is in use by {programs}. If you delete it, that program may fail."
+msgstr "{title} wird von {programs} verwendet. Wenn du es löschst, kann das Programm fehlschlagen."

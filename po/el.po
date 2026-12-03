@@ -3365,3 +3365,42 @@ msgstr "Αναλύθηκε πριν από {minutes} λεπτά"
 #: src/ui/overview_page.rs
 msgid "Last scan: {time}"
 msgstr "Τελευταία ανάλυση: {time}"
+
+msgid "Not enough disk space to move it to Trash"
+msgstr "Δεν υπάρχει αρκετός χώρος στον δίσκο για μετακίνηση στα απορρίμματα"
+
+msgid "{count} items could not be moved to Trash because the disk is full."
+msgstr "{count} στοιχεία δεν μετακινήθηκαν στα απορρίμματα επειδή ο δίσκος είναι γεμάτος."
+
+msgid "Deleting them without Trash frees {size} right away, but they cannot be restored."
+msgstr "Η διαγραφή τους χωρίς απορρίμματα ελευθερώνει αμέσως {size}, αλλά δεν μπορούν να ανακτηθούν."
+
+msgid "Deleting them without Trash frees the space right away, but they cannot be restored."
+msgstr "Η διαγραφή τους χωρίς απορρίμματα ελευθερώνει αμέσως τον χώρο, αλλά δεν μπορούν να ανακτηθούν."
+
+msgid "Not Enough Space for Trash"
+msgstr "Δεν υπάρχει χώρος για τα απορρίμματα"
+
+msgid "Delete Without Trash"
+msgstr "Διαγραφή χωρίς απορρίμματα"
+
+msgid "Selected files will be permanently deleted. This cannot be undone."
+msgstr "Τα επιλεγμένα αρχεία θα διαγραφούν οριστικά. Δεν μπορεί να αναιρεθεί."
+
+msgid "Selected files will be overwritten and deleted. This cannot be undone."
+msgstr "Τα επιλεγμένα αρχεία θα αντικατασταθούν και θα διαγραφούν. Δεν μπορεί να αναιρεθεί."
+
+msgid "Deleted {size}."
+msgstr "Διαγράφηκαν {size}."
+
+msgid "Deleted {moved} {item_word} ({size}).\n{failed} items failed.{details}"
+msgstr "Διαγράφηκαν {moved} {item_word} ({size}).\n{failed} στοιχεία απέτυχαν.{details}"
+
+msgid "Review the apps, commands and data below. Listed user files will be permanently deleted. This cannot be undone."
+msgstr "Ελέγξτε τις εφαρμογές, τις εντολές και τα δεδομένα παρακάτω. Τα αρχεία χρήστη που αναφέρονται θα διαγραφούν οριστικά. Δεν μπορεί να αναιρεθεί."
+
+msgid "In use by {programs}. Close it before cleaning so it does not fail."
+msgstr "Σε χρήση από {programs}. Κλείστε το πριν από τον καθαρισμό για να μην αποτύχει."
+
+msgid "{title} is in use by {programs}. If you delete it, that program may fail."
+msgstr "Το {title} χρησιμοποιείται από {programs}. Αν το διαγράψετε, το πρόγραμμα μπορεί να αποτύχει."

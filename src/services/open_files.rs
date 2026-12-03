@@ -56,8 +56,22 @@ const FILE_MANAGERS: [&str; 7] = [
     "pcmanfm-qt",
 ];
 
+/// Igual que `working_paths`, pero con el nombre del programa que usa cada ruta, para decirle
+/// al usuario quién está trabajando en un proyecto.
+pub fn working_programs() -> Vec<(std::path::PathBuf, String)> {
+    collect_busy(true)
+}
+
 /// Recorre la información de procesos para reunir ubicaciones ocupadas en una sola consulta.
 fn collect_busy_paths(skip_file_managers: bool) -> Vec<std::path::PathBuf> {
+    collect_busy(skip_file_managers)
+        .into_iter()
+        .map(|(path, _)| path)
+        .collect()
+}
+
+/// Reúne las rutas ocupadas por cada proceso junto al nombre del programa.
+fn collect_busy(skip_file_managers: bool) -> Vec<(std::path::PathBuf, String)> {
     let own_pid = std::process::id().to_string();
     let mut paths = Vec::new();
     let Ok(processes) = fs::read_dir("/proc") else {
@@ -69,13 +83,14 @@ fn collect_busy_paths(skip_file_managers: bool) -> Vec<std::path::PathBuf> {
         if !pid.bytes().all(|b| b.is_ascii_digit()) || pid == own_pid {
             continue;
         }
+        let comm = fs::read_to_string(process.path().join("comm"))
+            .map(|comm| comm.trim().to_string())
+            .unwrap_or_default();
         if let Ok(cwd) = fs::read_link(process.path().join("cwd")) {
-            paths.push(cwd);
+            paths.push((cwd, comm.clone()));
         }
         // Solo se ignoran las carpetas abiertas de un gestor de archivos, nunca sus archivos.
-        let file_manager = skip_file_managers
-            && fs::read_to_string(process.path().join("comm"))
-                .is_ok_and(|comm| FILE_MANAGERS.contains(&comm.trim()));
+        let file_manager = skip_file_managers && FILE_MANAGERS.contains(&comm.as_str());
         let Ok(fds) = fs::read_dir(process.path().join("fd")) else {
             continue;
         };
@@ -85,7 +100,7 @@ fn collect_busy_paths(skip_file_managers: bool) -> Vec<std::path::PathBuf> {
                     if file_manager && target.is_dir() {
                         continue;
                     }
-                    paths.push(target);
+                    paths.push((target, comm.clone()));
                 }
             }
         }

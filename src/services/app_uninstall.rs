@@ -555,6 +555,8 @@ fn valid_package(name: &str) -> bool {
 pub struct UninstallOutcome {
     pub update: super::removal_update::RemovalUpdate,
     pub errors: Vec<String>,
+    /// Archivos que no cupieron en la papelera porque el disco está lleno.
+    pub no_space: Vec<(PathBuf, super::TrashTarget)>,
 }
 
 /// Ejecuta la desinstalación de los objetivos seleccionados y comunica el avance y los fallos
@@ -563,6 +565,7 @@ pub fn uninstall_with_progress(
     home: &Path,
     app: &InstalledApp,
     include_data: bool,
+    method: crate::models::RemovalMethod,
     progress: Option<&super::CleanProgress>,
 ) -> Result<UninstallOutcome, String> {
     let managed = app.command().is_some();
@@ -587,9 +590,10 @@ pub fn uninstall_with_progress(
     if include_data {
         targets.extend(app.data_targets.iter().cloned());
     }
-    let result = super::move_to_trash_with_progress(home, &targets, progress);
+    let mut result = super::remove_with_progress(home, &targets, method, progress);
+    let no_space = std::mem::take(&mut result.no_space);
     let mut update = super::removal_update::RemovalUpdate::from(&result);
-    if managed || result.failed.is_empty() {
+    if managed || (result.failed.is_empty() && no_space.is_empty()) {
         update.uninstalled.push(app.id.clone());
     }
     if managed {
@@ -602,6 +606,7 @@ pub fn uninstall_with_progress(
             .iter()
             .map(|(path, error)| format!("{}: {error}", path.display()))
             .collect(),
+        no_space,
     })
 }
 #[cfg(test)]

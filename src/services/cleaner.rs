@@ -371,6 +371,9 @@ impl Cleaner {
                     debug!("In use, kept: {}", file.path.display());
                 }
                 Err(e) => {
+                    if matches!(e, CleanError::NoTrashSpace(_)) {
+                        result.files_no_trash_space += 1;
+                    }
                     result.add_failed(file.path.clone(), e.to_string());
                     warn!("Failed to delete {}: {}", file.path.display(), e);
                 }
@@ -678,6 +681,9 @@ impl Cleaner {
                     .trash(None::<&gio::Cancellable>)
                     .map_err(|e| {
                         Self::ensure_present(path).err().unwrap_or_else(|| {
+                            if e.matches(gio::IOErrorEnum::NoSpace) {
+                                return CleanError::NoTrashSpace(path.to_path_buf());
+                            }
                             CleanError::IoError(std::io::Error::other(format!(
                                 "Could not move to trash: {}",
                                 e.message()

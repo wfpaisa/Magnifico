@@ -328,6 +328,7 @@ mod tests {
                             bytes: 100,
                             scan,
                             command: None,
+                            in_use: Vec::new(),
                         })
                     };
                     let kept = item("/kept");
@@ -397,6 +398,7 @@ mod tests {
                             bytes: scan.total_size,
                             scan,
                             command: None,
+                            in_use: Vec::new(),
                         })]));
                     let mut result = CleanResult::new();
                     result.add_deleted_file("/cache/25000".into(), 100);
@@ -477,6 +479,7 @@ mod tests {
                                     bytes: 100,
                                     scan,
                                     command: None,
+                                    in_use: Vec::new(),
                                 }
                             })
                             .collect()

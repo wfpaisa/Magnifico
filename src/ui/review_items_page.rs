@@ -431,7 +431,12 @@ impl ReviewItemsPage {
                 safe: false,
             })
             .collect();
-        let mut notice = tr("Selected items will be moved to Trash.");
+        let method = review::removal_method(&self.0.widget);
+        let mut notice = if method == crate::models::RemovalMethod::Trash {
+            tr("Selected items will be moved to Trash.")
+        } else {
+            review::removal_notice(method)
+        };
         notice.push(' ');
         notice.push_str(&tr(self.0.spec.notice));
         if items.iter().any(|i| i.steam) {
@@ -443,7 +448,7 @@ impl ReviewItemsPage {
             &self.0.widget,
             "Delete Selected",
             cards,
-            true,
+            method == crate::models::RemovalMethod::Trash,
             &notice,
             move |picked| {
                 let Some(picked) = picked else {
@@ -464,15 +469,15 @@ impl ReviewItemsPage {
                 );
                 let (tx, rx) = async_channel::bounded(1);
                 std::thread::spawn(move || {
-                    let _ = tx.send_blocking(review_items::trash(&items, Some(&progress)));
+                    let _ = tx.send_blocking(review_items::trash(&items, method, Some(&progress)));
                 });
                 let p = p.clone();
                 glib::spawn_future_local(async move {
-                    if let Ok(result) = rx.recv().await {
-                        let mut text = tr_args(
-                            "Moved {size} to Trash.",
-                            &[("{size}", &review::size(result.bytes_moved()))],
-                        );
+                    let received = rx.recv().await;
+                    screen.close();
+                    if let Ok(mut result) = received {
+                        review::retry_without_trash(&p.0.widget, &mut result).await;
+                        let mut text = review::removed_line(&result);
                         let moved: Vec<_> =
                             result.moved.iter().map(|(path, _)| path.clone()).collect();
                         if !moved.is_empty()
@@ -486,7 +491,6 @@ impl ReviewItemsPage {
                         review::report(&p.0.widget, &text);
                     }
                     p.0.busy.set(false);
-                    screen.close();
                     p.update();
                 });
             },

@@ -9,7 +9,7 @@ use crate::{
 };
 use gio::prelude::*;
 use std::{
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     path::{Path, PathBuf},
     process::{Command, Stdio},
     sync::{
@@ -62,6 +62,9 @@ pub struct CleanItem {
     pub bytes: u64,
     pub scan: ScanResult,
     pub command: Option<CommandCleanup>,
+    /// Programas que trabajan dentro de estos archivos (por ejemplo, una terminal abierta en
+    /// el proyecto). Se muestran igual, pero se avisa antes de eliminarlos.
+    pub in_use: Vec<String>,
 }
 impl CleanItem {
     /// Obtiene los archivos del objetivo para construir el resultado de limpieza
@@ -82,6 +85,7 @@ impl CleanItem {
             bytes: scan.total_size,
             scan,
             command: None,
+            in_use: Vec::new(),
         }
     }
 }
@@ -313,12 +317,14 @@ pub fn scan(kind: CleanPageKind, storage: &Storage, cancel: Arc<AtomicBool>) -> 
                 None,
                 scanner.scan_paths(&old_claude_versions(&home)),
             );
-            let busy = super::open_files::working_paths();
+            // Los proyectos en uso se muestran igual; el aviso sale al eliminarlos.
+            let programs = super::open_files::working_programs();
+            let mut in_use: HashMap<String, Vec<String>> = HashMap::new();
             let projects = super::projects::find_inactive_projects(
                 &settings.project_folders,
                 Duration::from_secs(u64::from(settings.pin_recent_days) * 86400),
                 SystemTime::now(),
-                &busy,
+                &[],
                 &cancel,
             );
             for project in projects {
@@ -330,17 +336,30 @@ pub fn scan(kind: CleanPageKind, storage: &Storage, cancel: Arc<AtomicBool>) -> 
                             && project.root.join("Cargo.toml").is_file()
                     })
                     .collect();
-                add(
-                    "projects",
-                    Some(tr_args(
-                        "{title} · {path}",
-                        &[
-                            ("{title}", &tr(explanation("projects").title)),
-                            ("{path}", &project.root.display().to_string()),
-                        ],
-                    )),
-                    scanner.scan_paths(&targets),
+                let title = tr_args(
+                    "{title} · {path}",
+                    &[
+                        ("{title}", &tr(explanation("projects").title)),
+                        ("{path}", &project.root.display().to_string()),
+                    ],
                 );
+                let mut names: Vec<String> = programs
+                    .iter()
+                    .filter(|(path, _)| path.starts_with(&project.root))
+                    .map(|(_, name)| name.clone())
+                    .collect();
+                names.sort();
+                names.dedup();
+                if !names.is_empty() {
+                    in_use.insert(title.clone(), names);
+                }
+                add("projects", Some(title), scanner.scan_paths(&targets));
+            }
+            for item in &mut rows {
+                if let Some(names) = in_use.remove(&item.title) {
+                    item.in_use = names;
+                    item.safety = Safety::ReviewFirst;
+                }
             }
             if let Some(item) = docker_item(&cancel) {
                 rows.push(item);

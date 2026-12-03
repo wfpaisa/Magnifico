@@ -110,13 +110,24 @@ pub fn confirm(
                 safe: item.safety == Safety::Safe,
             })
             .collect();
-        let notice = tr(if items.iter().any(|(_, i)| i.command.is_some()) {
+        let mut notice = tr(if items.iter().any(|(_, i)| i.command.is_some()) {
             "Commands remove data directly. Administrator approval may be required."
         } else if trash {
             "Files can be restored from the trash. Space is freed only when you empty it"
         } else {
             "Files will be permanently deleted. This cannot be undone."
         });
+        // Un programa trabaja dentro de estos archivos: se avisa, pero el usuario decide.
+        for (_, item) in items.iter().filter(|(_, i)| !i.in_use.is_empty()) {
+            notice.push_str("\n\n");
+            notice.push_str(&tr_args(
+                "{title} is in use by {programs}. If you delete it, that program may fail.",
+                &[
+                    ("{title}", &tr(&item.title)),
+                    ("{programs}", &item.in_use.join(", ")),
+                ],
+            ));
+        }
         let options = CleanOptions {
             max_files_per_operation: settings.max_files_per_operation,
             max_size_per_operation: settings.max_size_per_operation,
@@ -248,8 +259,21 @@ fn run(
         let _ = tx.send_blocking((result, completed, report, warning));
     });
     glib::spawn_future_local(async move {
-        if let Ok((result, completed, report, warning)) = rx.recv().await {
+        let received = rx.recv().await;
+        progress_window.close();
+        if let Ok((result, completed, report, warning)) = received {
             let blocked = result.blocked_reason.clone();
+            let no_trash_space = if result.cancelled {
+                0
+            } else {
+                result.files_no_trash_space
+            };
+            let removed: std::collections::HashSet<_> = result
+                .deleted_files
+                .iter()
+                .chain(&result.deleted_directories)
+                .cloned()
+                .collect();
             let mut update = crate::services::removal_update::RemovalUpdate::from(&result);
             update.commands = completed.clone();
             if window.root().is_some() {
@@ -279,9 +303,39 @@ fn run(
                     );
                 });
                 window.show_blocked_dialog(reason, Some(allow));
+            } else if no_trash_space > 0
+                && options.removal_method == crate::models::RemovalMethod::Trash
+            {
+                // El disco está lleno: con permiso, se borra sin papelera lo que quedó.
+                if super::dialogs::confirm_delete_without_trash(&window, no_trash_space, None).await
+                {
+                    // Los comandos ya corrieron; solo se reintentan los archivos que quedaron.
+                    let remaining: Selection = retry_items
+                        .into_iter()
+                        .filter(|(_, item)| item.command.is_none())
+                        .filter_map(|(key, item)| {
+                            let mut item = (*item).clone();
+                            item.scan.remove_cleaned(&removed);
+                            item.bytes = item.scan.total_size;
+                            (!item.scan.is_empty()).then(|| (key, Arc::new(item)))
+                        })
+                        .collect();
+                    if !remaining.is_empty() {
+                        let permanent = CleanOptions {
+                            removal_method: crate::models::RemovalMethod::Permanent,
+                            ..options
+                        };
+                        run(
+                            window.clone(),
+                            store.clone(),
+                            remaining,
+                            permanent,
+                            Box::new(|| {}),
+                        );
+                    }
+                }
             }
         }
-        progress_window.close();
         window.save_scan_summary();
         finished();
     });

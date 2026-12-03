@@ -520,12 +520,13 @@ impl LargeFilesPage {
             })
             .collect();
         let p = self.clone();
+        let method = review::removal_method(&self.0.widget);
         super::removal_dialog::present(
             &self.0.widget,
             "Delete Selected",
             cards,
-            true,
-            &tr("Selected files will be moved to Trash."),
+            method == crate::models::RemovalMethod::Trash,
+            &review::removal_notice(method),
             move |picked| {
                 let Some(picked) = picked else {
                     return;
@@ -546,20 +547,21 @@ impl LargeFilesPage {
                 );
                 let (tx, rx) = async_channel::bounded(1);
                 std::thread::spawn(move || {
-                    let result = services::move_to_trash_with_progress(
+                    let result = services::remove_with_progress(
                         &dirs::home_dir().unwrap_or_default(),
                         &targets,
+                        method,
                         Some(&progress),
                     );
                     let _ = tx.send_blocking(result);
                 });
                 let p = p.clone();
                 glib::spawn_future_local(async move {
-                    if let Ok(result) = rx.recv().await {
-                        let mut text = tr_args(
-                            "Moved {size} to Trash.",
-                            &[("{size}", &review::size(result.bytes_moved()))],
-                        );
+                    let received = rx.recv().await;
+                    screen.close();
+                    if let Ok(mut result) = received {
+                        review::retry_without_trash(&p.0.widget, &mut result).await;
+                        let mut text = review::removed_line(&result);
                         let moved: Vec<_> =
                             result.moved.iter().map(|(path, _)| path.clone()).collect();
                         if !moved.is_empty()
@@ -573,7 +575,6 @@ impl LargeFilesPage {
                         review::report(&p.0.widget, &text);
                     }
                     p.0.busy.set(false);
-                    screen.close();
                     p.update();
                 });
             },

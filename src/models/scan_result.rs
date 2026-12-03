@@ -161,6 +161,9 @@ pub enum CleanError {
 
     #[error("In use by a running program: {0}")]
     InUse(PathBuf),
+
+    #[error("Not enough disk space to move it to Trash: {0}")]
+    NoTrashSpace(PathBuf),
 }
 
 /// Identidad capturada antes de una migración exitosa a la papelera.
@@ -192,6 +195,9 @@ pub struct CleanResult {
     pub trashed_files: Vec<TrashedFile>,
     /// Archivos eliminados definitivamente porque eran demasiados para la papelera.
     pub files_too_many_for_trash: usize,
+    /// Archivos que no se movieron a la papelera porque el disco está lleno. Se pueden
+    /// reintentar sin papelera si el usuario lo autoriza.
+    pub files_no_trash_space: usize,
 }
 
 impl CleanResult {
@@ -262,6 +268,7 @@ impl CleanResult {
         self.files_trashed += other.files_trashed;
         self.trashed_files.extend(other.trashed_files);
         self.files_too_many_for_trash += other.files_too_many_for_trash;
+        self.files_no_trash_space += other.files_no_trash_space;
     }
 
     /// Formatea los bytes liberados para presentar un resumen legible de la limpieza.

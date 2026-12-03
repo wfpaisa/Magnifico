@@ -11,6 +11,7 @@ mod log_cleanup;
 mod open_files;
 mod plan_builder;
 mod projects;
+pub mod held_space;
 pub mod removal_update;
 pub mod review_items;
 pub mod scan_cache;
@@ -32,6 +33,6 @@ pub use scanner::{ScanOptions, Scanner};
 pub use secure_delete::storage_facts;
 pub use security::SecurityAuditor;
 pub use storage_analyzer::{
-    analyze_storage, move_to_trash_with_progress, StorageAnalysis, StorageAnalysisError,
-    StorageNode, StorageNodeKind, StorageScanOptions, TrashTarget,
+    analyze_storage, remove_with_progress, StorageAnalysis, StorageAnalysisError, StorageNode,
+    StorageNodeKind, StorageScanOptions, TrashResult, TrashTarget,
 };

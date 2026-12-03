@@ -4176,3 +4176,42 @@ msgstr "Analizado hace {minutes} min"
 #: src/ui/overview_page.rs
 msgid "Last scan: {time}"
 msgstr "Último análisis: {time}"
+
+msgid "Not enough disk space to move it to Trash"
+msgstr "No hay espacio en el disco para moverlo a la papelera"
+
+msgid "{count} items could not be moved to Trash because the disk is full."
+msgstr "{count} elementos no se pudieron mover a la papelera porque el disco está lleno."
+
+msgid "Deleting them without Trash frees {size} right away, but they cannot be restored."
+msgstr "Si los eliminas sin pasar por la papelera, se liberan {size} de una vez, pero no se pueden recuperar."
+
+msgid "Deleting them without Trash frees the space right away, but they cannot be restored."
+msgstr "Si los eliminas sin pasar por la papelera, el espacio se libera de una vez, pero no se pueden recuperar."
+
+msgid "Not Enough Space for Trash"
+msgstr "No hay espacio para la papelera"
+
+msgid "Delete Without Trash"
+msgstr "Eliminar sin papelera"
+
+msgid "Selected files will be permanently deleted. This cannot be undone."
+msgstr "Los archivos seleccionados se eliminarán definitivamente. No se puede deshacer."
+
+msgid "Selected files will be overwritten and deleted. This cannot be undone."
+msgstr "Los archivos seleccionados se sobrescribirán y se eliminarán. No se puede deshacer."
+
+msgid "Deleted {size}."
+msgstr "Se eliminaron {size}."
+
+msgid "Deleted {moved} {item_word} ({size}).\n{failed} items failed.{details}"
+msgstr "Se eliminaron {moved} {item_word} ({size}).\n{failed} elementos fallaron.{details}"
+
+msgid "Review the apps, commands and data below. Listed user files will be permanently deleted. This cannot be undone."
+msgstr "Revisa las aplicaciones, los comandos y los datos. Los archivos de usuario indicados se eliminarán definitivamente. No se puede deshacer."
+
+msgid "In use by {programs}. Close it before cleaning so it does not fail."
+msgstr "En uso por {programs}. Ciérralo antes de limpiar para que no falle."
+
+msgid "{title} is in use by {programs}. If you delete it, that program may fail."
+msgstr "{title} está en uso por {programs}. Si lo eliminas, ese programa puede fallar."

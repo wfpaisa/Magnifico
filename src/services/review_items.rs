@@ -246,15 +246,22 @@ pub fn steam_running() -> bool {
 
 /// Envía el elemento revisado a la papelera y devuelve el resultado para actualizar el
 /// inventario.
-pub fn trash(items: &[ReviewItem], progress: Option<&super::CleanProgress>) -> TrashResult {
+pub fn trash(
+    items: &[ReviewItem],
+    method: crate::models::RemovalMethod,
+    progress: Option<&super::CleanProgress>,
+) -> TrashResult {
     let mut result = TrashResult::default();
     for target in items.iter().flat_map(|i| i.targets.iter()) {
         let Some(root) = target.path.parent() else {
             continue;
         };
-        let part = super::move_to_trash_with_progress(root, std::slice::from_ref(target), progress);
-        result.moved.extend(part.moved);
-        result.failed.extend(part.failed);
+        result.merge(super::remove_with_progress(
+            root,
+            std::slice::from_ref(target),
+            method,
+            progress,
+        ));
     }
     result
 }

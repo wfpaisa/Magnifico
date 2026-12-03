@@ -3370,3 +3370,42 @@ msgstr "Analysé il y a {minutes} min"
 #: src/ui/overview_page.rs
 msgid "Last scan: {time}"
 msgstr "Dernière analyse : {time}"
+
+msgid "Not enough disk space to move it to Trash"
+msgstr "Pas assez d’espace disque pour le placer dans la corbeille"
+
+msgid "{count} items could not be moved to Trash because the disk is full."
+msgstr "{count} éléments n’ont pas pu être placés dans la corbeille car le disque est plein."
+
+msgid "Deleting them without Trash frees {size} right away, but they cannot be restored."
+msgstr "Les supprimer sans passer par la corbeille libère {size} immédiatement, mais ils ne pourront pas être restaurés."
+
+msgid "Deleting them without Trash frees the space right away, but they cannot be restored."
+msgstr "Les supprimer sans passer par la corbeille libère l’espace immédiatement, mais ils ne pourront pas être restaurés."
+
+msgid "Not Enough Space for Trash"
+msgstr "Pas assez d’espace pour la corbeille"
+
+msgid "Delete Without Trash"
+msgstr "Supprimer sans corbeille"
+
+msgid "Selected files will be permanently deleted. This cannot be undone."
+msgstr "Les fichiers sélectionnés seront supprimés définitivement. Cette action est irréversible."
+
+msgid "Selected files will be overwritten and deleted. This cannot be undone."
+msgstr "Les fichiers sélectionnés seront écrasés puis supprimés. Cette action est irréversible."
+
+msgid "Deleted {size}."
+msgstr "{size} supprimés."
+
+msgid "Deleted {moved} {item_word} ({size}).\n{failed} items failed.{details}"
+msgstr "{moved} {item_word} supprimés ({size}).\n{failed} éléments ont échoué.{details}"
+
+msgid "Review the apps, commands and data below. Listed user files will be permanently deleted. This cannot be undone."
+msgstr "Vérifiez les applications, commandes et données ci-dessous. Les fichiers utilisateur listés seront supprimés définitivement. Cette action est irréversible."
+
+msgid "In use by {programs}. Close it before cleaning so it does not fail."
+msgstr "Utilisé par {programs}. Fermez-le avant le nettoyage pour éviter qu’il échoue."
+
+msgid "{title} is in use by {programs}. If you delete it, that program may fail."
+msgstr "{title} est utilisé par {programs}. Si vous le supprimez, ce programme peut échouer."

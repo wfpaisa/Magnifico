@@ -865,6 +865,7 @@ fn remove_trashed(apps: &mut Vec<AppLeftover>, moved: &[(PathBuf, u64)]) {
 pub fn trash_with_progress(
     home: &Path,
     apps: &[AppLeftover],
+    method: crate::models::RemovalMethod,
     progress: Option<&super::CleanProgress>,
 ) -> TrashResult {
     let mut result = TrashResult::default();
@@ -900,13 +901,12 @@ pub fn trash_with_progress(
                 ));
                 continue;
             }
-            let moved = super::move_to_trash_with_progress(
+            result.merge(super::remove_with_progress(
                 home,
                 std::slice::from_ref(&location.target),
+                method,
                 progress,
-            );
-            result.moved.extend(moved.moved);
-            result.failed.extend(moved.failed);
+            ));
         }
     }
     result

@@ -487,7 +487,13 @@ impl UninstallerPage {
         if apps.is_empty() && leftovers.is_empty() {
             return;
         }
-        let notice = tr("Review the apps, commands and data below. Listed user files will be moved to Trash. Package removal cannot be undone from Trash.");
+        let method = review::removal_method(&self.0.widget);
+        let trash = method == crate::models::RemovalMethod::Trash;
+        let notice = tr(if trash {
+            "Review the apps, commands and data below. Listed user files will be moved to Trash. Package removal cannot be undone from Trash."
+        } else {
+            "Review the apps, commands and data below. Listed user files will be permanently deleted. This cannot be undone."
+        });
         let paths = |targets: &[crate::services::TrashTarget]| {
             targets
                 .iter()
@@ -556,7 +562,7 @@ impl UninstallerPage {
             &self.0.widget,
             "Confirm Uninstall",
             cards,
-            true,
+            trash,
             &notice,
             option,
             move |answer| {
@@ -593,16 +599,20 @@ impl UninstallerPage {
                     let home = dirs::home_dir().unwrap_or_default();
                     let mut lines = Vec::new();
                     let mut update = crate::services::removal_update::RemovalUpdate::default();
+                    // Lo que no cupo en la papelera; se pregunta al usuario al terminar.
+                    let mut pending = crate::services::TrashResult::default();
                     for app in apps {
                         lines.push(
                             match app_uninstall::uninstall_with_progress(
                                 &home,
                                 &app,
                                 include_data,
+                                method,
                                 Some(&progress),
                             ) {
                                 Ok(outcome) => {
                                     update.merge(outcome.update);
+                                    pending.no_space.extend(outcome.no_space);
                                     if outcome.errors.is_empty() {
                                         tr_args("Uninstalled {app}", &[("{app}", &app.name)])
                                     } else {
@@ -614,29 +624,43 @@ impl UninstallerPage {
                         );
                     }
                     if !leftovers.is_empty() {
-                        let result =
-                            app_leftovers::trash_with_progress(&home, &leftovers, Some(&progress));
-                        lines.push(tr_args(
-                            "Moved {size} to Trash.",
-                            &[("{size}", &review::size(result.bytes_moved()))],
-                        ));
+                        let mut result = app_leftovers::trash_with_progress(
+                            &home,
+                            &leftovers,
+                            method,
+                            Some(&progress),
+                        );
+                        pending.no_space.append(&mut result.no_space);
+                        lines.push(review::removed_line(&result));
                         update.merge((&result).into());
                         for (path, e) in result.failed {
                             lines.push(format!("{}: {e}", path.display()));
                         }
                     }
-                    let _ = tx.send_blocking((lines.join("\n"), update));
+                    let _ = tx.send_blocking((lines.join("\n"), update, pending));
                 });
                 let p = p.clone();
                 glib::spawn_future_local(async move {
-                    if let Ok((report, update)) = rx.recv().await {
+                    let received = rx.recv().await;
+                    screen.close();
+                    if let Ok((mut report, mut update, mut pending)) = received {
+                        if !pending.no_space.is_empty() {
+                            review::retry_without_trash(&p.0.widget, &mut pending).await;
+                            if !pending.moved.is_empty() {
+                                report.push('\n');
+                                report.push_str(&review::removed_line(&pending));
+                            }
+                            for (path, e) in &pending.failed {
+                                report.push_str(&format!("\n{}: {e}", path.display()));
+                            }
+                            update.merge((&pending).into());
+                        }
                         if !review::removed(&p.0.widget, update.clone()).await {
                             p.0.store.apply_removed(&update);
                         }
                         review::report(&p.0.widget, &report);
                     }
                     p.0.busy.set(false);
-                    screen.close();
                     p.update();
                 });
             },

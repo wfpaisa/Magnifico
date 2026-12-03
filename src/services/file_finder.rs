@@ -1,5 +1,5 @@
 //! Busca archivos grandes y archivos duplicados en una carpeta. Ambas búsquedas solo leen;
-//! retirar lo que encuentran pasa por `move_to_trash`, así que puede deshacerse.
+//! retirar lo que encuentran pasa por `remove_with_progress` con la forma de borrar elegida.
 //!
 //! La búsqueda de duplicados sigue el enfoque de Purge (MIT): agrupar por tamaño, luego
 //! por un hash del inicio y el final de cada archivo, y solo entonces calcular el hash

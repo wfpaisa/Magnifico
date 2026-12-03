@@ -373,11 +373,16 @@ impl CleanListPage {
                 check.set_valign(gtk4::Align::Center);
                 check.set_tooltip_text(Some(&tr(&item.title)));
                 let icon = item_icon(&item);
+                let description = if item.in_use.is_empty() {
+                    tr(item.explanation)
+                } else {
+                    format!("{} {}", tr(item.explanation), in_use_text(&item.in_use))
+                };
                 let card = widgets::item_card(
                     Some(&check),
                     &icon,
                     &item.title,
-                    item.explanation,
+                    &description,
                     &size(item.bytes),
                     None,
                 );
@@ -533,6 +538,14 @@ impl CleanListPage {
         );
     }
 }
+/// Aviso para un elemento que un programa tiene abierto, por ejemplo una terminal en el
+/// proyecto.
+pub fn in_use_text(programs: &[String]) -> String {
+    tr_args(
+        "In use by {programs}. Close it before cleaning so it does not fail.",
+        &[("{programs}", &programs.join(", "))],
+    )
+}
 /// Selecciona inicialmente solo las cachés consideradas seguras para dejar el resto a revisión
 /// del usuario.
 fn initially_selected(kind: CleanPageKind, item: &CleanItem) -> bool {
@@ -613,6 +626,7 @@ mod tests {
             bytes,
             scan: crate::models::ScanResult::new(),
             command: None,
+            in_use: Vec::new(),
         })
     }
     /// Verifica que cambiar el filtro actualiza recuentos, bytes y selección de limpieza.

@@ -3238,3 +3238,42 @@ msgstr ""
 #: src/ui/overview_page.rs
 msgid "Last scan: {time}"
 msgstr ""
+
+msgid "Not enough disk space to move it to Trash"
+msgstr ""
+
+msgid "{count} items could not be moved to Trash because the disk is full."
+msgstr ""
+
+msgid "Deleting them without Trash frees {size} right away, but they cannot be restored."
+msgstr ""
+
+msgid "Deleting them without Trash frees the space right away, but they cannot be restored."
+msgstr ""
+
+msgid "Not Enough Space for Trash"
+msgstr ""
+
+msgid "Delete Without Trash"
+msgstr ""
+
+msgid "Selected files will be permanently deleted. This cannot be undone."
+msgstr ""
+
+msgid "Selected files will be overwritten and deleted. This cannot be undone."
+msgstr ""
+
+msgid "Deleted {size}."
+msgstr ""
+
+msgid "Deleted {moved} {item_word} ({size}).\n{failed} items failed.{details}"
+msgstr ""
+
+msgid "Review the apps, commands and data below. Listed user files will be permanently deleted. This cannot be undone."
+msgstr ""
+
+msgid "In use by {programs}. Close it before cleaning so it does not fail."
+msgstr ""
+
+msgid "{title} is in use by {programs}. If you delete it, that program may fail."
+msgstr ""
