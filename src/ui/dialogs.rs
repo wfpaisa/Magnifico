@@ -135,3 +135,25 @@ pub async fn confirm_delete_without_trash(
     dialog.present();
     rx.recv().await.unwrap_or(false)
 }
+
+/// Pide confirmación para una acción destructiva. Los textos ya llegan traducidos.
+pub async fn confirm(
+    widget: &impl IsA<gtk4::Widget>,
+    heading: &str,
+    body: &str,
+    action: &str,
+) -> bool {
+    let parent = widget.root().and_downcast::<gtk4::Window>();
+    let dialog = message_dialog(parent.as_ref(), heading, body);
+    dialog.add_response("cancel", &crate::i18n::tr("Cancel"));
+    dialog.add_response("confirm", action);
+    dialog.set_response_appearance("confirm", adw::ResponseAppearance::Destructive);
+    dialog.set_default_response(Some("cancel"));
+    dialog.set_close_response("cancel");
+    let (tx, rx) = async_channel::bounded(1);
+    dialog.connect_response(None, move |_, response| {
+        let _ = tx.try_send(response == "confirm");
+    });
+    dialog.present();
+    rx.recv().await.unwrap_or(false)
+}

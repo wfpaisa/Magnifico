@@ -4215,3 +4215,36 @@ msgstr "En uso por {programs}. Ciérralo antes de limpiar para que no falle."
 
 msgid "{title} is in use by {programs}. If you delete it, that program may fail."
 msgstr "{title} está en uso por {programs}. Si lo eliminas, ese programa puede fallar."
+
+msgid "A program"
+msgstr "Un programa"
+
+msgid "{program} is holding {size} in a deleted file"
+msgstr "{program} retiene {size} en un archivo borrado"
+
+msgid "The file no longer appears in any folder, but the space is not freed while the program keeps it open."
+msgstr "El archivo ya no sale en ninguna carpeta, pero el espacio no se libera mientras el programa lo tenga abierto."
+
+msgid "Empty File"
+msgstr "Vaciar archivo"
+
+msgid "Close Program"
+msgstr "Cerrar programa"
+
+msgid "Emptying it frees {size} right away. {program} keeps it open, so if it keeps writing, the file grows again."
+msgstr "Al vaciarlo se liberan {size} de inmediato. {program} lo sigue teniendo abierto, así que si sigue escribiendo, el archivo vuelve a crecer."
+
+msgid "Empty Deleted File?"
+msgstr "¿Vaciar el archivo borrado?"
+
+msgid "Freed {size} from a deleted file held by {program}."
+msgstr "Se liberaron {size} de un archivo borrado que retenía {program}."
+
+msgid "{program} will be asked to close, as if you closed its window. Unsaved work in it may be lost. The {size} are freed when it closes."
+msgstr "Se le pedirá a {program} que se cierre, como si cerraras su ventana. Puedes perder lo que no hayas guardado en él. Los {size} se liberan cuando se cierre."
+
+msgid "Close {program}?"
+msgstr "¿Cerrar {program}?"
+
+msgid "Could Not Free the Space"
+msgstr "No se pudo liberar el espacio"

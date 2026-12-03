@@ -13,6 +13,7 @@ mod diagnostics_page;
 pub(crate) mod dialogs;
 mod file_actions;
 mod flight_layer;
+mod held_space_card;
 mod large_files_page;
 mod removal_dialog;
 mod review_items_page;

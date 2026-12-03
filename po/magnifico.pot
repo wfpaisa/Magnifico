@@ -3277,3 +3277,36 @@ msgstr ""
 
 msgid "{title} is in use by {programs}. If you delete it, that program may fail."
 msgstr ""
+
+msgid "A program"
+msgstr ""
+
+msgid "{program} is holding {size} in a deleted file"
+msgstr ""
+
+msgid "The file no longer appears in any folder, but the space is not freed while the program keeps it open."
+msgstr ""
+
+msgid "Empty File"
+msgstr ""
+
+msgid "Close Program"
+msgstr ""
+
+msgid "Emptying it frees {size} right away. {program} keeps it open, so if it keeps writing, the file grows again."
+msgstr ""
+
+msgid "Empty Deleted File?"
+msgstr ""
+
+msgid "Freed {size} from a deleted file held by {program}."
+msgstr ""
+
+msgid "{program} will be asked to close, as if you closed its window. Unsaved work in it may be lost. The {size} are freed when it closes."
+msgstr ""
+
+msgid "Close {program}?"
+msgstr ""
+
+msgid "Could Not Free the Space"
+msgstr ""

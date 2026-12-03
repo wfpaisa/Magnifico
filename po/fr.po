@@ -3409,3 +3409,36 @@ msgstr "Utilisé par {programs}. Fermez-le avant le nettoyage pour éviter qu’
 
 msgid "{title} is in use by {programs}. If you delete it, that program may fail."
 msgstr "{title} est utilisé par {programs}. Si vous le supprimez, ce programme peut échouer."
+
+msgid "A program"
+msgstr "Un programme"
+
+msgid "{program} is holding {size} in a deleted file"
+msgstr "{program} retient {size} dans un fichier supprimé"
+
+msgid "The file no longer appears in any folder, but the space is not freed while the program keeps it open."
+msgstr "Le fichier n’apparaît plus dans aucun dossier, mais l’espace n’est pas libéré tant que le programme le garde ouvert."
+
+msgid "Empty File"
+msgstr "Vider le fichier"
+
+msgid "Close Program"
+msgstr "Fermer le programme"
+
+msgid "Emptying it frees {size} right away. {program} keeps it open, so if it keeps writing, the file grows again."
+msgstr "Le vider libère {size} immédiatement. {program} le garde ouvert : s’il continue d’écrire, le fichier grossit de nouveau."
+
+msgid "Empty Deleted File?"
+msgstr "Vider le fichier supprimé ?"
+
+msgid "Freed {size} from a deleted file held by {program}."
+msgstr "{size} libérés d’un fichier supprimé retenu par {program}."
+
+msgid "{program} will be asked to close, as if you closed its window. Unsaved work in it may be lost. The {size} are freed when it closes."
+msgstr "Il sera demandé à {program} de se fermer, comme si vous fermiez sa fenêtre. Le travail non enregistré peut être perdu. Les {size} sont libérés à sa fermeture."
+
+msgid "Close {program}?"
+msgstr "Fermer {program} ?"
+
+msgid "Could Not Free the Space"
+msgstr "Impossible de libérer l’espace"

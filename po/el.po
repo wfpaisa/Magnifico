@@ -3404,3 +3404,36 @@ msgstr "Σε χρήση από {programs}. Κλείστε το πριν από �
 
 msgid "{title} is in use by {programs}. If you delete it, that program may fail."
 msgstr "Το {title} χρησιμοποιείται από {programs}. Αν το διαγράψετε, το πρόγραμμα μπορεί να αποτύχει."
+
+msgid "A program"
+msgstr "Ένα πρόγραμμα"
+
+msgid "{program} is holding {size} in a deleted file"
+msgstr "Το {program} δεσμεύει {size} σε ένα διαγραμμένο αρχείο"
+
+msgid "The file no longer appears in any folder, but the space is not freed while the program keeps it open."
+msgstr "Το αρχείο δεν εμφανίζεται πια σε κανέναν φάκελο, αλλά ο χώρος δεν ελευθερώνεται όσο το πρόγραμμα το κρατά ανοιχτό."
+
+msgid "Empty File"
+msgstr "Άδειασμα αρχείου"
+
+msgid "Close Program"
+msgstr "Κλείσιμο προγράμματος"
+
+msgid "Emptying it frees {size} right away. {program} keeps it open, so if it keeps writing, the file grows again."
+msgstr "Το άδειασμα ελευθερώνει αμέσως {size}. Το {program} το κρατά ανοιχτό, οπότε αν συνεχίσει να γράφει, το αρχείο θα μεγαλώσει ξανά."
+
+msgid "Empty Deleted File?"
+msgstr "Άδειασμα του διαγραμμένου αρχείου;"
+
+msgid "Freed {size} from a deleted file held by {program}."
+msgstr "Ελευθερώθηκαν {size} από διαγραμμένο αρχείο που κρατούσε το {program}."
+
+msgid "{program} will be asked to close, as if you closed its window. Unsaved work in it may be lost. The {size} are freed when it closes."
+msgstr "Θα ζητηθεί από το {program} να κλείσει, σαν να έκλεινες το παράθυρό του. Ό,τι δεν έχει αποθηκευτεί μπορεί να χαθεί. Τα {size} ελευθερώνονται όταν κλείσει."
+
+msgid "Close {program}?"
+msgstr "Κλείσιμο του {program};"
+
+msgid "Could Not Free the Space"
+msgstr "Δεν ήταν δυνατή η απελευθέρωση του χώρου"

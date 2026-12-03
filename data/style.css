@@ -275,6 +275,13 @@ button.storage-location-chip {
     padding: 4px 12px;
 }
 
+.held-space-card {
+    padding: 12px 14px;
+    border-radius: 12px;
+    border: 1px solid alpha(@warning_color, 0.45);
+    background-color: alpha(@warning_color, 0.08);
+}
+
 .storage-analyzer-summary {
     min-height: 34px;
     padding: 0 2px;

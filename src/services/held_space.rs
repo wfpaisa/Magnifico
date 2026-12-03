@@ -94,7 +94,7 @@ pub fn held_files(min_size: u64) -> Vec<HeldFile> {
         }
     }
     let mut files: Vec<_> = found.into_values().collect();
-    files.sort_by(|a, b| b.size.cmp(&a.size));
+    files.sort_by_key(|file| std::cmp::Reverse(file.size));
     files
 }
 

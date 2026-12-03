@@ -121,6 +121,7 @@ mod imp {
         pub selected_count_label: RefCell<Option<gtk4::Label>>,
         pub selected_size_label: RefCell<Option<gtk4::Label>>,
         pub trash_button: RefCell<Option<gtk4::Button>>,
+        pub held_space: RefCell<Option<gtk4::Box>>,
     }
 
     #[glib::object_subclass]
@@ -169,6 +170,13 @@ impl StorageAnalyzerPage {
 
         content.append(&self.create_toolbar());
         content.append(&self.create_location_chips());
+
+        // El espacio retenido por archivos borrados no sale en ninguna carpeta; se revisa al
+        // abrir la página y después de cada análisis.
+        let held_space = super::held_space_card::area();
+        content.append(&held_space);
+        held_space.connect_map(super::held_space_card::refresh);
+        self.imp().held_space.replace(Some(held_space));
 
         let state_stack = gtk4::Stack::new();
         state_stack.set_transition_type(gtk4::StackTransitionType::Crossfade);
@@ -591,6 +599,9 @@ impl StorageAnalyzerPage {
     fn finish_scan(&self, result: Result<StorageAnalysis, StorageAnalysisError>) {
         self.set_operation_running(false);
         self.imp().cancel_flag.replace(None);
+        if let Some(area) = self.imp().held_space.borrow().as_ref() {
+            super::held_space_card::refresh(area);
+        }
 
         match result {
             Ok(analysis) => {
