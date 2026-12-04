@@ -126,6 +126,7 @@ impl Storage {
         };
 
         storage.load_all_with_logging();
+        crate::services::disk_scope::select(storage.get_settings().analysis_disk.as_deref());
         storage
     }
 
@@ -381,6 +382,7 @@ impl Storage {
                     || before.inactive_project_days != after.inactive_project_days
                     || before.pin_recent_days != after.pin_recent_days
                     || before.project_folders != after.project_folders
+                    || before.analysis_disk != after.analysis_disk
             },
         )
     }

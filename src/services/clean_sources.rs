@@ -216,6 +216,41 @@ fn dev_definitions(home: &Path, cache: &Path) -> Vec<(String, String, Vec<PathBu
 /// Inventaría una categoría de limpieza y aplica su política para ofrecer candidatos
 /// revisables.
 pub fn scan(kind: CleanPageKind, storage: &Storage, cancel: Arc<AtomicBool>) -> Vec<CleanItem> {
+    let mut items = scan_every_disk(kind, storage, cancel);
+    // Los archivos ya se filtran por disco al analizarse; las órdenes se ubican por la
+    // carpeta que limpian.
+    items
+        .retain(|item| item.command.is_none() || super::disk_scope::includes(&command_place(item)));
+    items
+}
+
+/// Carpeta que libera una limpieza por orden, para saber en qué disco cae.
+fn command_place(item: &CleanItem) -> PathBuf {
+    let Some(command) = &item.command else {
+        return PathBuf::from("/");
+    };
+    match item.key {
+        "packages" => match command.program.as_str() {
+            "apt-get" => "/var/cache/apt".into(),
+            "dnf" => "/var/cache/dnf".into(),
+            _ => "/var/cache/pacman".into(),
+        },
+        "journal" => "/var/log/journal".into(),
+        "flatpak" if command.args.first().is_some_and(|a| a == "--user") => {
+            dirs::data_local_dir().unwrap_or_default().join("flatpak")
+        }
+        "flatpak" => "/var/lib/flatpak".into(),
+        "flatpak-data" => dirs::home_dir().unwrap_or_default().join(".var/app"),
+        "docker" => "/var/lib/docker".into(),
+        _ => "/usr".into(),
+    }
+}
+
+fn scan_every_disk(
+    kind: CleanPageKind,
+    storage: &Storage,
+    cancel: Arc<AtomicBool>,
+) -> Vec<CleanItem> {
     let Some(home) = dirs::home_dir() else {
         return Vec::new();
     };

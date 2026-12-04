@@ -471,7 +471,7 @@ impl OverviewPage {
         let cached = crate::services::scan_cache::snapshot();
         let (tx, rx) = async_channel::bounded(1);
         crate::runtime().spawn_blocking(move || {
-            let _ = tx.send_blocking(dirs::home_dir().and_then(|home| disk_space(&home)));
+            let _ = tx.send_blocking(disk_space(&crate::services::disk_scope::usage_root()));
         });
         let page = self.clone();
         glib::spawn_future_local(async move {
@@ -1669,7 +1669,7 @@ fn readings(storage: &Storage, cancel: &Arc<AtomicBool>) -> Readings {
         &system_roots,
         cancel,
     );
-    if let Some((total, free)) = disk_space(&home) {
+    if let Some((total, free)) = disk_space(&crate::services::disk_scope::usage_root()) {
         data.total = total;
         data.free = free;
         data.used = total - free;
@@ -1798,6 +1798,9 @@ impl Walk<'_> {
     fn run(&self, roots: Vec<PathBuf>) {
         rayon::scope(|scope| {
             for root in roots {
+                if !crate::services::disk_scope::may_contain(&root) {
+                    continue;
+                }
                 // Como walkdir, seguir una raíz que es en sí un enlace simbólico.
                 let Ok(meta) = std::fs::metadata(&root) else {
                     continue;
@@ -1827,7 +1830,10 @@ impl Walk<'_> {
                 continue;
             };
             if file_type.is_dir() {
-                scope.spawn(move |scope| self.visit(scope, entry.path()));
+                let path = entry.path();
+                if crate::services::disk_scope::may_contain(&path) {
+                    scope.spawn(move |scope| self.visit(scope, path));
+                }
             } else if file_type.is_file() {
                 if let Ok(meta) = entry.metadata() {
                     self.add(&entry.path(), &meta, &mut part);
@@ -1854,6 +1860,9 @@ impl Walk<'_> {
     /// Añade una medición al acumulador evitando duplicados para mantener fieles los totales.
     fn add(&self, path: &Path, meta: &std::fs::Metadata, data: &mut Readings) {
         use std::os::unix::fs::MetadataExt;
+        if !crate::services::disk_scope::includes(path) {
+            return;
+        }
         let id = (meta.dev(), meta.ino());
         if self.seen_before.contains(&id)
             || ((self.claim_all || meta.nlink() > 1) && !self.claimed.lock().unwrap().insert(id))

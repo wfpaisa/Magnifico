@@ -3310,3 +3310,21 @@ msgstr ""
 
 msgid "Could Not Free the Space"
 msgstr ""
+
+msgid "Disk to Analyze"
+msgstr ""
+
+msgid "All Disks"
+msgstr ""
+
+msgid "Analyze every disk"
+msgstr ""
+
+msgid "{free} free of {total}"
+msgstr ""
+
+msgid "Analyzing {disk}"
+msgstr ""
+
+msgid "Analyzing all disks"
+msgstr ""

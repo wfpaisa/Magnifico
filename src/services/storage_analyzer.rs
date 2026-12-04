@@ -249,7 +249,14 @@ pub fn analyze_storage(
         .follow_links(false)
         .same_file_system(options.stay_on_filesystem)
         .contents_first(true)
-        .max_open(32);
+        .max_open(32)
+        .into_iter()
+        // Con un disco elegido no se entra a carpetas de otros discos.
+        .filter_entry(|entry| {
+            entry.depth() == 0
+                || !entry.file_type().is_dir()
+                || super::disk_scope::may_contain(entry.path())
+        });
 
     for entry in walker {
         if cancelled.load(Ordering::Relaxed) {
@@ -283,6 +290,9 @@ pub fn analyze_storage(
         }
 
         if metadata.is_file() {
+            if !super::disk_scope::includes(path) {
+                continue;
+            }
             let identity = (metadata.dev(), metadata.ino());
             if metadata.nlink() > 1 && !hard_links.insert(identity) {
                 continue;

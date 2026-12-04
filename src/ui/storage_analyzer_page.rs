@@ -32,6 +32,7 @@ fn quick_locations(
     downloads: Option<PathBuf>,
     cache: PathBuf,
     data: PathBuf,
+    whole_disk: PathBuf,
 ) -> Vec<QuickLocation> {
     let candidates = [
         ("Home", "pc-user-home-symbolic", home.to_path_buf()),
@@ -52,11 +53,7 @@ fn quick_locations(
             "pc-user-trash-symbolic",
             home.join(".local/share/Trash"),
         ),
-        (
-            "Whole Disk",
-            "pc-drive-harddisk-symbolic",
-            PathBuf::from("/"),
-        ),
+        ("Whole Disk", "pc-drive-harddisk-symbolic", whole_disk),
         (
             "System Logs and Packages",
             "pc-folder-system-symbolic",
@@ -68,7 +65,11 @@ fn quick_locations(
         .into_iter()
         .filter_map(|(label, icon, path)| {
             let path = path.canonicalize().ok()?;
-            if !path.is_dir() || !seen.insert(path.clone()) {
+            // Con un disco elegido solo se ofrecen carpetas de ese disco.
+            if !path.is_dir()
+                || !crate::services::disk_scope::includes(&path)
+                || !seen.insert(path.clone())
+            {
                 return None;
             }
             Some(QuickLocation { label, icon, path })
@@ -122,6 +123,7 @@ mod imp {
         pub selected_size_label: RefCell<Option<gtk4::Label>>,
         pub trash_button: RefCell<Option<gtk4::Button>>,
         pub held_space: RefCell<Option<gtk4::Box>>,
+        pub chips_box: RefCell<Option<gtk4::FlowBox>>,
     }
 
     #[glib::object_subclass]
@@ -283,12 +285,25 @@ impl StorageAnalyzerPage {
             .halign(gtk4::Align::Start)
             .build();
         chips.add_css_class("storage-location-chips");
+        self.fill_location_chips(&chips);
+        self.imp().chips_box.replace(Some(chips.clone()));
+        chips
+    }
 
+    /// Llena los accesos rápidos con las carpetas del disco analizado.
+    fn fill_location_chips(&self, chips: &gtk4::FlowBox) {
+        while let Some(child) = chips.first_child() {
+            chips.remove(&child);
+        }
+        self.imp().location_chips.borrow_mut().clear();
+        let whole_disk =
+            crate::services::disk_scope::selected_mount().unwrap_or_else(|| PathBuf::from("/"));
         for location in quick_locations(
             &glib::home_dir(),
             glib::user_special_dir(glib::UserDirectory::Downloads),
             glib::user_cache_dir(),
             glib::user_data_dir(),
+            whole_disk,
         ) {
             let button = gtk4::Button::new();
             button.add_css_class("pill");
@@ -316,7 +331,31 @@ impl StorageAnalyzerPage {
                 .borrow_mut()
                 .push((location.path, button));
         }
-        chips
+    }
+
+    /// Cambió el disco que se analiza: descarta el análisis anterior y muestra las carpetas
+    /// del nuevo disco.
+    pub fn disk_changed(&self) {
+        if let Some(flag) = self.imp().cancel_flag.borrow().as_ref() {
+            flag.store(true, Ordering::Relaxed);
+        }
+        if let Some(chips) = self.imp().chips_box.borrow().clone() {
+            self.fill_location_chips(&chips);
+        }
+        self.imp().analysis.replace(None);
+        self.imp().scan_root.replace(None);
+        self.imp().current_path.replace(None);
+        self.imp().selected.borrow_mut().clear();
+        if !self.operation_is_running() {
+            self.show_status(
+                "sidebar/storage-analyzer",
+                &tr("Analyze a Folder"),
+                &tr("Choose a local folder to find its largest files and subfolders."),
+            );
+        }
+        if let Some(area) = self.imp().held_space.borrow().as_ref() {
+            super::held_space_card::refresh(area);
+        }
     }
 
     /// Marca la ubicación elegida para mantener los accesos rápidos sincronizados con la ruta
@@ -1589,7 +1628,7 @@ mod tests {
         let trash = home.join(".local/share/Trash");
         std::fs::create_dir_all(&trash).unwrap();
 
-        let locations = quick_locations(home, Some(downloads), cache, data.clone());
+        let locations = quick_locations(home, Some(downloads), cache, data.clone(), "/".into());
         let labels: Vec<_> = locations.iter().map(|location| location.label).collect();
         assert_eq!(&labels[..3], &["Home", "App Data", "Trash"]);
         assert!(!labels.contains(&"Downloads"));
@@ -1612,7 +1651,13 @@ mod tests {
         let downloads = home.join("Downloads");
         std::fs::create_dir(&downloads).unwrap();
 
-        let locations = quick_locations(home, None, home.join("cache"), home.join("data"));
+        let locations = quick_locations(
+            home,
+            None,
+            home.join("cache"),
+            home.join("data"),
+            "/".into(),
+        );
         assert_eq!(locations[1].label, "Downloads");
         assert_eq!(locations[1].path, downloads.canonicalize().unwrap());
         assert!(!locations.iter().any(|location| matches!(

@@ -4,6 +4,7 @@ mod big_items;
 pub mod clean_sources;
 mod cleaner;
 pub mod cleanup_trash;
+pub mod disk_scope;
 mod file_finder;
 pub mod held_space;
 mod icon_resolver;

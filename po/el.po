@@ -3437,3 +3437,21 @@ msgstr "Κλείσιμο του {program};"
 
 msgid "Could Not Free the Space"
 msgstr "Δεν ήταν δυνατή η απελευθέρωση του χώρου"
+
+msgid "Disk to Analyze"
+msgstr "Δίσκος για ανάλυση"
+
+msgid "All Disks"
+msgstr "Όλοι οι δίσκοι"
+
+msgid "Analyze every disk"
+msgstr "Ανάλυση όλων των δίσκων"
+
+msgid "{free} free of {total}"
+msgstr "{free} ελεύθερα από {total}"
+
+msgid "Analyzing {disk}"
+msgstr "Ανάλυση του {disk}"
+
+msgid "Analyzing all disks"
+msgstr "Ανάλυση όλων των δίσκων"

@@ -11,6 +11,7 @@ mod custom_page;
 mod dashboard_page;
 mod diagnostics_page;
 pub(crate) mod dialogs;
+mod disk_menu;
 mod file_actions;
 mod flight_layer;
 mod held_space_card;

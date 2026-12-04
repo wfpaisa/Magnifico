@@ -49,6 +49,10 @@ impl ScanResult {
     /// Añade un archivo al resultado y contabiliza su tamaño para mantener el total del
     /// análisis.
     pub fn add_file(&mut self, entry: FileEntry) {
+        // Con un disco elegido, lo que vive en otros discos no cuenta.
+        if !crate::services::disk_scope::includes(&entry.path) {
+            return;
+        }
         self.total_size += entry.size;
         self.file_count += 1;
         self.files.push(entry);
@@ -57,6 +61,9 @@ impl ScanResult {
     /// Registra un directorio candidato para conservar su participación en el resultado de
     /// limpieza.
     pub fn add_directory(&mut self, entry: FileEntry) {
+        if !crate::services::disk_scope::includes(&entry.path) {
+            return;
+        }
         self.dir_count += 1;
         self.directories.push(entry);
     }
@@ -99,7 +106,7 @@ impl ScanResult {
             }
         }
         for dir in other.whole_dirs {
-            if !self.whole_dirs.contains(&dir) {
+            if crate::services::disk_scope::includes(&dir) && !self.whole_dirs.contains(&dir) {
                 self.whole_dirs.push(dir);
             }
         }

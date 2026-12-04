@@ -3442,3 +3442,21 @@ msgstr "Fermer {program} ?"
 
 msgid "Could Not Free the Space"
 msgstr "Impossible de libérer l’espace"
+
+msgid "Disk to Analyze"
+msgstr "Disque à analyser"
+
+msgid "All Disks"
+msgstr "Tous les disques"
+
+msgid "Analyze every disk"
+msgstr "Analyser tous les disques"
+
+msgid "{free} free of {total}"
+msgstr "{free} libres sur {total}"
+
+msgid "Analyzing {disk}"
+msgstr "Analyse de {disk}"
+
+msgid "Analyzing all disks"
+msgstr "Analyse de tous les disques"

@@ -553,14 +553,24 @@ fn scan(
         .ok_or_else(|| crate::i18n::tr("Scan could not finish. Try scanning again."))?;
     match kind {
         Kind::LargeFiles => {
-            let mut files =
-                services::find_large_files(&home, minimum, &AtomicUsize::new(0), cancel);
-            let groups = services::find_duplicates(
-                &home,
-                minimum,
-                &services::DuplicateProgress::default(),
-                cancel,
-            );
+            // Con un disco elegido se busca en ese disco; si no tiene la carpeta personal, en
+            // su punto de montaje.
+            let mut files = Vec::new();
+            let mut groups = Vec::new();
+            for root in services::disk_scope::user_roots(&home) {
+                files.extend(services::find_large_files(
+                    &root,
+                    minimum,
+                    &AtomicUsize::new(0),
+                    cancel,
+                ));
+                groups.extend(services::find_duplicates(
+                    &root,
+                    minimum,
+                    &services::DuplicateProgress::default(),
+                    cancel,
+                ));
+            }
             let duplicates = groups
                 .iter()
                 .flat_map(|g| g.files.iter().map(|f| f.path.clone()))
@@ -595,18 +605,30 @@ fn scan(
         }
         Kind::Apps => {
             let all = app_leftovers::scan(&home, cancel)?;
-            let apps = app_uninstall::scan(&home, &all, cancel);
+            let mut apps = app_uninstall::scan(&home, &all, cancel);
+            let on_disk = |path: &std::path::Path| services::disk_scope::includes(path);
+            apps.retain(|app| {
+                app.targets
+                    .iter()
+                    .chain(&app.data_targets)
+                    .any(|target| on_disk(&target.path))
+            });
             let leftovers = all
                 .into_iter()
                 .filter(|l| l.status == Status::NotInstalled)
+                .filter_map(|mut leftover| {
+                    leftover.locations.retain(|l| on_disk(&l.target.path));
+                    (!leftover.locations.is_empty()).then_some(leftover)
+                })
                 .collect();
             Ok(Inventory::Apps(Arc::new(AppInventory { apps, leftovers })))
         }
         Kind::Models | Kind::Games => {
-            let items = match kind {
+            let mut items = match kind {
                 Kind::Models => review_items::scan_models(&home, cancel),
                 _ => review_items::scan_games(&home, cancel),
             };
+            items.retain(|item| services::disk_scope::includes(&item.location));
             let mut media = media.lock().unwrap();
             let cache = &mut media.covers[usize::from(matches!(kind, Kind::Games))];
             cache.retain(|path, _| items.iter().any(|i| i.icon.as_ref() == Some(path)));

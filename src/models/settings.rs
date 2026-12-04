@@ -67,6 +67,10 @@ pub struct AppSettings {
     pub keep_in_tray: bool,
     #[serde(default)]
     pub review_deleted_apps: bool,
+    /// Dispositivo del disco que se analiza, por ejemplo `/dev/nvme1n1p4`. `None` analiza
+    /// todos los discos.
+    #[serde(default)]
+    pub analysis_disk: Option<String>,
 }
 
 /// Cómo elimina la limpieza los archivos que seleccionó.
@@ -354,6 +358,7 @@ impl Default for AppSettings {
             window_blur: true,
             keep_in_tray: true,
             review_deleted_apps: false,
+            analysis_disk: None,
         }
     }
 }

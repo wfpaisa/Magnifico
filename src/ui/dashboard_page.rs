@@ -300,7 +300,8 @@ impl DashboardPage {
     /// correcto.
     fn get_home_disk_usage() -> Option<DiskUsage> {
         let disks = Disks::new_with_refreshed_list();
-        let home_dir = dirs::home_dir().unwrap_or_else(|| PathBuf::from("/"));
+        // Con un disco elegido se mide ese disco; si no, el de la carpeta personal.
+        let home_dir = crate::services::disk_scope::usage_root();
 
         // La ruta de montaje coincidente más larga es el sistema de archivos que
         // realmente contiene el directorio personal cuando /home está en una

@@ -3436,3 +3436,21 @@ msgstr "{program} schließen?"
 
 msgid "Could Not Free the Space"
 msgstr "Speicher konnte nicht freigegeben werden"
+
+msgid "Disk to Analyze"
+msgstr "Zu analysierendes Laufwerk"
+
+msgid "All Disks"
+msgstr "Alle Laufwerke"
+
+msgid "Analyze every disk"
+msgstr "Alle Laufwerke analysieren"
+
+msgid "{free} free of {total}"
+msgstr "{free} frei von {total}"
+
+msgid "Analyzing {disk}"
+msgstr "Analysiere {disk}"
+
+msgid "Analyzing all disks"
+msgstr "Analysiere alle Laufwerke"

@@ -582,6 +582,13 @@ impl MainWindow {
         brand.set_hexpand(true);
         brand.set_halign(gtk4::Align::Start);
         top.append(&brand);
+        // Arriba a la derecha: qué disco se analiza.
+        let weak = self.downgrade();
+        top.append(&super::disk_menu::button(move |source| {
+            if let Some(window) = weak.upgrade() {
+                window.select_analysis_disk(source);
+            }
+        }));
         let list = gtk4::ListBox::new();
         list.add_css_class("navigation-sidebar");
         list.set_selection_mode(gtk4::SelectionMode::Single);
@@ -837,6 +844,26 @@ impl MainWindow {
 
     /// Sincroniza los indicadores laterales con los análisis pendientes para mostrar qué
     /// categorías siguen cargando.
+    /// Cambia el disco que se analiza, lo guarda y vuelve a analizar todo con ese disco.
+    pub(crate) fn select_analysis_disk(&self, source: Option<String>) {
+        if let Some(storage) = self.storage() {
+            let value = source.clone();
+            if let Err(error) = storage.update_settings(|settings| settings.analysis_disk = value) {
+                tracing::warn!("Failed to save the disk to analyze: {error}");
+            }
+        }
+        crate::services::disk_scope::select(source.as_deref());
+        if let Some(analyzer) = self.imp().storage_analyzer_page.borrow().as_ref() {
+            analyzer.disk_changed();
+        }
+        if let Some(dashboard) = self.imp().dashboard_page.borrow().as_ref() {
+            dashboard.refresh_disk_usage();
+        }
+        if let Some(overview) = self.imp().overview_page.borrow().as_ref() {
+            overview.scan_everything();
+        }
+    }
+
     pub(crate) fn sync_sidebar_spinners(&self) {
         use super::review_scan_store::Kind;
         use crate::services::clean_sources::CleanPageKind;

@@ -178,7 +178,8 @@ pub fn build_cleanup_plan(scanner: &Scanner, inputs: &PlanInputs) -> (CleanupPla
         .cancellation()
         .load(std::sync::atomic::Ordering::Relaxed);
     dedupe(&mut groups);
-    mark_other_disks(&mut groups, &home);
+    // El disco de referencia es el elegido o, si se analizan todos, el de la carpeta personal.
+    mark_other_disks(&mut groups, &super::disk_scope::usage_root());
     (CleanupPlan::new(groups), cancelled)
 }
 
