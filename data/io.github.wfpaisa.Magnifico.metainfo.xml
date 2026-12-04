@@ -59,6 +59,16 @@
   </screenshots>
 
   <releases>
+    <release version="1.0.6" date="2026-12-03">
+      <description>
+        <ul>
+          <li>lang</li>
+          <li>feat: implement held space functionality to identify and manage deleted files still in use</li>
+          <li>feat: add held space card to display retained space from deleted files</li>
+          <li>feat: choose which disk to analyze from the sidebar</li>
+        </ul>
+      </description>
+    </release>
     <release version="1.0.5" date="2026-11-29">
       <description>
         <ul>
