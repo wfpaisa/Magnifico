@@ -3328,3 +3328,9 @@ msgstr ""
 
 msgid "Analyzing all disks"
 msgstr ""
+
+msgid "Authorization was cancelled or denied"
+msgstr ""
+
+msgid "Uninstall Failed"
+msgstr ""

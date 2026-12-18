@@ -3455,3 +3455,9 @@ msgstr "Ανάλυση του {disk}"
 
 msgid "Analyzing all disks"
 msgstr "Ανάλυση όλων των δίσκων"
+
+msgid "Authorization was cancelled or denied"
+msgstr "Η εξουσιοδότηση ακυρώθηκε ή απορρίφθηκε"
+
+msgid "Uninstall Failed"
+msgstr "Η απεγκατάσταση απέτυχε"

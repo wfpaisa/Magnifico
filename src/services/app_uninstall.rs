@@ -36,6 +36,9 @@ pub enum Removal {
     Native {
         manager: String,
         package: String,
+        /// Paquetes que dependen de este y que pacman también debe quitar; se resuelven al
+        /// confirmar para que el usuario los vea en la orden.
+        dependents: Vec<String>,
     },
     Trash,
     Unavailable,
@@ -116,7 +119,11 @@ impl InstalledApp {
                 "--".into(),
                 id.clone(),
             ],
-            Removal::Native { manager, package } => {
+            Removal::Native {
+                manager,
+                package,
+                dependents,
+            } => {
                 let (program, flags) = match manager.as_str() {
                     "pacman" => ("/usr/bin/pacman", vec!["-R", "--noconfirm"]),
                     "dpkg" => ("/usr/bin/apt-get", vec!["remove", "-y"]),
@@ -133,6 +140,7 @@ impl InstalledApp {
                 args.extend(flags.into_iter().map(str::to_owned));
                 args.push("--".into());
                 args.push(package.clone());
+                args.extend(dependents.iter().cloned());
                 args
             }
             _ => return None,
@@ -144,6 +152,35 @@ impl InstalledApp {
         } else {
             Some(args)
         }
+    }
+    /// Añade a la orden de pacman los paquetes que dependen del seleccionado (por ejemplo,
+    /// los paquetes de idioma). Sin ellos, `pacman -R` rechaza la transacción y la
+    /// desinstalación falla después de pedir la contraseña.
+    pub fn resolve_dependents(&mut self) {
+        let Removal::Native {
+            manager,
+            package,
+            dependents,
+        } = &mut self.removal
+        else {
+            return;
+        };
+        if manager != "pacman" {
+            return;
+        }
+        // `--print` simula la transacción en cascada sin privilegios ni cambios.
+        let Some(text) = output(
+            "pacman",
+            &["-Rc", "--print", "--print-format", "%n", "--", package],
+        ) else {
+            return;
+        };
+        *dependents = text
+            .lines()
+            .map(str::trim)
+            .filter(|name| *name != package && valid_package(name))
+            .map(str::to_owned)
+            .collect();
     }
 }
 /// Ejecuta la consulta externa y recoge su salida para interpretar el inventario del sistema.
@@ -462,7 +499,11 @@ pub fn scan(home: &Path, data: &[AppLeftover], cancel: &AtomicBool) -> Vec<Insta
                 continue;
             }
             app.bytes = bytes;
-            app.removal = Removal::Native { manager, package };
+            app.removal = Removal::Native {
+                manager,
+                package,
+                dependents: vec![],
+            };
         }
         apps.push(app);
     }
@@ -576,7 +617,15 @@ pub fn uninstall_with_progress(
             .output()
             .map_err(|e| e.to_string())?;
         if !out.status.success() {
-            return Err(String::from_utf8_lossy(&out.stderr).into());
+            let stderr = String::from_utf8_lossy(&out.stderr).trim().to_owned();
+            // pkexec sale con 126 si se cierra el diálogo y con 127 si no se autoriza.
+            return Err(match out.status.code() {
+                Some(126 | 127) if args[0].ends_with("/pkexec") => {
+                    crate::i18n::tr("Authorization was cancelled or denied")
+                }
+                _ if stderr.is_empty() => out.status.to_string(),
+                _ => stderr,
+            });
         }
     } else if !matches!(app.removal, Removal::Trash) {
         return Err(crate::i18n::tr("Removal unavailable"));
@@ -730,6 +779,7 @@ mod tests {
             removal: Removal::Native {
                 manager: "dpkg".into(),
                 package: "test".into(),
+                dependents: vec![],
             },
             targets: vec![],
             data_targets: vec![],

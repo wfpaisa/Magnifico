@@ -20,7 +20,8 @@ use std::{
     sync::Arc,
 };
 
-/// Índice, nombre, icono, tamaño, origen, seleccionable y una carpeta a revelar.
+/// Índice, nombre, icono, tamaño, origen, seleccionable, una carpeta a revelar y si pide
+/// contraseña de administrador.
 type Entry = (
     usize,
     String,
@@ -29,6 +30,7 @@ type Entry = (
     String,
     bool,
     Option<std::path::PathBuf>,
+    bool,
 );
 #[derive(Clone)]
 pub struct UninstallerPage(Rc<Inner>);
@@ -246,6 +248,7 @@ impl UninstallerPage {
                         tr("Review first"),
                         l.selectable(),
                         l.locations.first().map(|l| l.target.path.clone()),
+                        false,
                     )
                 })
                 .collect()
@@ -261,23 +264,20 @@ impl UninstallerPage {
                         a.name.clone(),
                         a.icon.clone(),
                         a.size(),
-                        if a.admin() {
-                            format!("{} · {}", tr(a.source()), tr("Requires admin"))
-                        } else {
-                            tr(a.source())
-                        },
+                        tr(a.source()),
                         a.selectable(),
                         a.targets
                             .iter()
                             .chain(&a.data_targets)
                             .next()
                             .map(|t| t.path.clone()),
+                        a.admin(),
                     )
                 })
                 .collect()
         };
         let query = self.0.search.text().to_lowercase();
-        entries.retain(|(_, name, _, _, _, _, _)| name.to_lowercase().contains(&query));
+        entries.retain(|(_, name, ..)| name.to_lowercase().contains(&query));
         entries.sort_by(|a, b| match self.0.sort.selected() {
             1 => b.3.cmp(&a.3),
             2 => a.3.cmp(&b.3),
@@ -327,7 +327,7 @@ impl UninstallerPage {
         }
         let weak = Rc::downgrade(&self.0);
         glib::spawn_future_local(async move {
-            for (index, (i, name, icon, bytes, source, selectable, path)) in
+            for (index, (i, name, icon, bytes, source, selectable, path, admin)) in
                 entries.into_iter().enumerate()
             {
                 if index % 24 == 0 {
@@ -365,12 +365,18 @@ impl UninstallerPage {
                     let size = gtk4::Label::new(Some(&review::size(bytes)));
                     size.add_css_class("pc-secondary");
                     content.append(&size);
+                    let line = gtk4::Box::new(gtk4::Orientation::Horizontal, 6);
+                    line.set_halign(gtk4::Align::Center);
+                    if admin {
+                        line.append(&admin_icon());
+                    }
                     let source = gtk4::Label::new(Some(&source));
                     source.add_css_class("caption");
                     source.add_css_class("pc-secondary");
                     source.set_ellipsize(gtk4::pango::EllipsizeMode::End);
                     source.set_max_width_chars(22);
-                    content.append(&source);
+                    line.append(&source);
+                    content.append(&line);
                     button.set_child(Some(&content));
                 } else {
                     let icon = gtk4::Box::new(gtk4::Orientation::Horizontal, 0);
@@ -383,12 +389,25 @@ impl UninstallerPage {
                         &review::size(bytes),
                         None,
                     );
+                    if admin {
+                        if let Some(text) = row.description.parent().and_downcast::<gtk4::Box>() {
+                            let line = gtk4::Box::new(gtk4::Orientation::Horizontal, 6);
+                            text.remove(&row.description);
+                            line.append(&admin_icon());
+                            line.append(&row.description);
+                            text.append(&line);
+                        }
+                    }
                     if let Some(child) = row.button.child() {
                         row.button.set_child(None::<&gtk4::Widget>);
                         button.set_child(Some(&child));
                     }
                 }
-                button.set_tooltip_text(Some(&format!("{name}\n{source}")));
+                button.set_tooltip_text(Some(&if admin {
+                    format!("{name}\n{source} · {}", tr("Requires admin"))
+                } else {
+                    format!("{name}\n{source}")
+                }));
                 if let Some(path) = path {
                     super::file_actions::path_clicks(&button, move || Some(path.clone()));
                 }
@@ -472,7 +491,7 @@ impl UninstallerPage {
         } else {
             vec![]
         };
-        let apps: Vec<_> = if !self.0.leftovers_tab.is_active() {
+        let mut apps: Vec<_> = if !self.0.leftovers_tab.is_active() {
             self.0
                 .apps
                 .borrow()
@@ -487,6 +506,9 @@ impl UninstallerPage {
         if apps.is_empty() && leftovers.is_empty() {
             return;
         }
+        // Los paquetes dependientes deben aparecer en la orden que el usuario revisa.
+        apps.iter_mut()
+            .for_each(app_uninstall::InstalledApp::resolve_dependents);
         let method = review::removal_method(&self.0.widget);
         let trash = method == crate::models::RemovalMethod::Trash;
         let notice = tr(if trash {
@@ -601,6 +623,7 @@ impl UninstallerPage {
                     let mut update = crate::services::removal_update::RemovalUpdate::default();
                     // Lo que no cupo en la papelera; se pregunta al usuario al terminar.
                     let mut pending = crate::services::TrashResult::default();
+                    let mut failed = false;
                     for app in apps {
                         lines.push(
                             match app_uninstall::uninstall_with_progress(
@@ -616,10 +639,14 @@ impl UninstallerPage {
                                     if outcome.errors.is_empty() {
                                         tr_args("Uninstalled {app}", &[("{app}", &app.name)])
                                     } else {
+                                        failed = true;
                                         outcome.errors.join("\n")
                                     }
                                 }
-                                Err(e) => format!("{}: {e}", app.name),
+                                Err(e) => {
+                                    failed = true;
+                                    format!("{}: {e}", app.name)
+                                }
                             },
                         );
                     }
@@ -637,13 +664,13 @@ impl UninstallerPage {
                             lines.push(format!("{}: {e}", path.display()));
                         }
                     }
-                    let _ = tx.send_blocking((lines.join("\n"), update, pending));
+                    let _ = tx.send_blocking((lines.join("\n"), update, pending, failed));
                 });
                 let p = p.clone();
                 glib::spawn_future_local(async move {
                     let received = rx.recv().await;
                     screen.close();
-                    if let Ok((mut report, mut update, mut pending)) = received {
+                    if let Ok((mut report, mut update, mut pending, failed)) = received {
                         if !pending.no_space.is_empty() {
                             review::retry_without_trash(&p.0.widget, &mut pending).await;
                             if !pending.moved.is_empty() {
@@ -659,6 +686,22 @@ impl UninstallerPage {
                             p.0.store.apply_removed(&update);
                         }
                         review::report(&p.0.widget, &report);
+                        // El informe lateral pasa desapercibido; un fallo se muestra en un
+                        // diálogo para que el usuario sepa por qué no se desinstaló.
+                        if failed {
+                            let parent = p.0.widget.root().and_downcast::<gtk4::Window>();
+                            let dialog = super::dialogs::message_dialog(
+                                parent.as_ref(),
+                                &tr("Uninstall Failed"),
+                                &report,
+                            );
+                            libadwaita::prelude::MessageDialogExt::add_response(
+                                &dialog,
+                                "close",
+                                &tr("Close"),
+                            );
+                            dialog.present();
+                        }
                     }
                     p.0.busy.set(false);
                     p.update();
@@ -666,6 +709,15 @@ impl UninstallerPage {
             },
         );
     }
+}
+/// Candado que marca las aplicaciones cuya desinstalación pide contraseña de administrador.
+fn admin_icon() -> gtk4::Image {
+    let image = crate::ui::icon_image("ui/lock-password");
+    image.set_pixel_size(18);
+    image.add_css_class("error");
+    image.set_valign(gtk4::Align::Center);
+    image.set_tooltip_text(Some(&tr("Requires admin")));
+    image
 }
 /// Resuelve el icono de una aplicación para identificarla en el inventario de desinstalación.
 fn app_icon(icon: Option<&str>) -> gtk4::Image {

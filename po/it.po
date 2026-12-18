@@ -3450,3 +3450,9 @@ msgstr "Analisi di {disk}"
 
 msgid "Analyzing all disks"
 msgstr "Analisi di tutti i dischi"
+
+msgid "Authorization was cancelled or denied"
+msgstr "L’autorizzazione è stata annullata o negata"
+
+msgid "Uninstall Failed"
+msgstr "Disinstallazione non riuscita"
