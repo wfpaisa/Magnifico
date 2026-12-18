@@ -59,6 +59,13 @@
   </screenshots>
 
   <releases>
+    <release version="1.0.7" date="2026-12-18">
+      <description>
+        <ul>
+          <li>feat: add admin password requirement for uninstallation and update translations</li>
+        </ul>
+      </description>
+    </release>
     <release version="1.0.6" date="2026-12-03">
       <description>
         <ul>
