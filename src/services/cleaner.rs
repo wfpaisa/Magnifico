@@ -84,6 +84,7 @@ impl Default for CleanOptions {
 /// Contadores vivos que la interfaz puede consultar mientras se ejecuta una limpieza.
 #[derive(Debug, Default)]
 pub struct CleanProgress {
+    pub cancelled: Arc<AtomicBool>,
     /// Bytes retirados correctamente hasta el momento.
     pub bytes_done: AtomicU64,
     pub files_done: AtomicUsize,

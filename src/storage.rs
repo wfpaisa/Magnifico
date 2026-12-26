@@ -95,6 +95,8 @@ pub struct Storage {
     /// Se incrementa solo cuando un análisis previo ya no coincide con las reglas
     /// o los ajustes que deciden qué archivos se limpian.
     revision: AtomicU64,
+    writes: std::sync::Mutex<()>,
+    pending: std::sync::OnceLock<std::sync::mpsc::SyncSender<()>>,
 }
 
 impl Storage {
@@ -123,6 +125,8 @@ impl Storage {
             custom_rules: RwLock::new(Vec::new()),
             system_rules: RwLock::new(SystemRule::defaults()),
             revision: AtomicU64::new(0),
+            writes: Default::default(),
+            pending: Default::default(),
         };
 
         storage.load_all_with_logging();
@@ -226,6 +230,10 @@ impl Storage {
         lock: &RwLock<T>,
         context: &str,
     ) -> StorageResult<()> {
+        // Tomar la instantánea dentro del turno de escritura impide publicar una versión anterior.
+        let _turn = self.writes.lock().map_err(|_| StorageError::LockPoisoned {
+            context: context.into(),
+        })?;
         let guard = lock.read().map_err(|_| StorageError::LockPoisoned {
             context: context.to_string(),
         })?;
@@ -364,27 +372,70 @@ impl Storage {
     where
         F: FnOnce(&mut AppSettings),
     {
-        self.update_and_save(
-            &self.settings,
-            &self.settings_path(),
-            "settings",
-            |settings| {
-                f(settings);
-                settings.clamp_values();
-            },
-            |before, after| {
-                let mut before = before.clone();
-                before.clamp_values();
-                before.application_log_cleanup_enabled != after.application_log_cleanup_enabled
-                    || before.system_journal_cleanup_enabled != after.system_journal_cleanup_enabled
-                    || before.log_retention_days != after.log_retention_days
-                    || before.inactive_projects_enabled != after.inactive_projects_enabled
-                    || before.inactive_project_days != after.inactive_project_days
-                    || before.pin_recent_days != after.pin_recent_days
-                    || before.project_folders != after.project_folders
-                    || before.analysis_disk != after.analysis_disk
-            },
-        )
+        self.edit_settings(f)?;
+        self.save_settings()
+    }
+
+    /// Actualiza la memoria de inmediato y agrupa los cambios rápidos antes de sincronizar el disco.
+    pub fn queue_settings(
+        self: &std::sync::Arc<Self>,
+        f: impl FnOnce(&mut AppSettings),
+    ) -> StorageResult<()> {
+        self.edit_settings(f)?;
+        let sender = self.pending.get_or_init(|| {
+            let (tx, rx) = std::sync::mpsc::sync_channel(1);
+            let weak = std::sync::Arc::downgrade(self);
+            std::thread::spawn(move || {
+                while rx.recv().is_ok() {
+                    std::thread::sleep(std::time::Duration::from_millis(100));
+                    let _ = rx.try_recv();
+                    let Some(storage) = weak.upgrade() else { break };
+                    if let Err(e) = storage.save_settings() {
+                        error!("Failed to save settings: {e}");
+                    }
+                }
+            });
+            tx
+        });
+        if matches!(
+            sender.try_send(()),
+            Err(std::sync::mpsc::TrySendError::Disconnected(_))
+        ) {
+            return self.save_settings();
+        }
+        Ok(())
+    }
+
+    pub fn flush_settings(&self) -> StorageResult<()> {
+        if self.pending.get().is_some() {
+            self.save_settings()?;
+        }
+        Ok(())
+    }
+
+    fn edit_settings(&self, f: impl FnOnce(&mut AppSettings)) -> StorageResult<()> {
+        let mut after = self
+            .settings
+            .write()
+            .map_err(|_| StorageError::LockPoisoned {
+                context: "settings".into(),
+            })?;
+        let mut before = after.clone();
+        f(&mut after);
+        after.clamp_values();
+        before.clamp_values();
+        if before.application_log_cleanup_enabled != after.application_log_cleanup_enabled
+            || before.system_journal_cleanup_enabled != after.system_journal_cleanup_enabled
+            || before.log_retention_days != after.log_retention_days
+            || before.inactive_projects_enabled != after.inactive_projects_enabled
+            || before.inactive_project_days != after.inactive_project_days
+            || before.pin_recent_days != after.pin_recent_days
+            || before.project_folders != after.project_folders
+            || before.analysis_disk != after.analysis_disk
+        {
+            self.revision.fetch_add(1, Ordering::SeqCst);
+        }
+        Ok(())
     }
 
     /// Construye la ruta del archivo de las reglas de navegadores para centralizar su
@@ -666,6 +717,8 @@ mod tests {
             custom_rules: RwLock::new(Vec::new()),
             system_rules: RwLock::new(Vec::new()),
             revision: AtomicU64::new(0),
+            writes: Default::default(),
+            pending: Default::default(),
         };
         (storage, temp_dir)
     }
@@ -686,6 +739,8 @@ mod tests {
             custom_rules: RwLock::new(Vec::new()),
             system_rules: RwLock::new(Vec::new()),
             revision: AtomicU64::new(0),
+            writes: Default::default(),
+            pending: Default::default(),
         };
         let before = storage.get_settings().application_log_cleanup_enabled;
 
@@ -888,6 +943,8 @@ mod tests {
             custom_rules: RwLock::new(Vec::new()),
             system_rules: RwLock::new(Vec::new()),
             revision: AtomicU64::new(0),
+            writes: Default::default(),
+            pending: Default::default(),
         };
         storage2.load_all_with_logging();
 
@@ -959,5 +1016,20 @@ mod tests {
             Storage::resolve_config_dir(None, Path::new("/work")),
             PathBuf::from("/work/.magnifico")
         );
+    }
+
+    #[test]
+    fn queued_edits_flush_the_latest_settings() {
+        let (storage, _dir) = create_test_storage();
+        let storage = Arc::new(storage);
+        for i in 0..40 {
+            storage
+                .queue_settings(|s| s.keep_in_tray = i % 2 == 0)
+                .unwrap();
+        }
+        storage.flush_settings().unwrap();
+        let saved: AppSettings =
+            serde_json::from_slice(&fs::read(storage.settings_path()).unwrap()).unwrap();
+        assert!(!saved.keep_in_tray);
     }
 }

@@ -116,6 +116,8 @@ impl FileKind {
 
 #[derive(Debug, Clone)]
 pub struct FoundFile {
+    pub root: PathBuf,
+    stamp: super::storage_analyzer::Stamp,
     pub path: PathBuf,
     pub size: u64,
     pub modified: Option<SystemTime>,
@@ -129,8 +131,10 @@ pub struct FoundFile {
 impl FoundFile {
     /// Construye la entrada a partir de los metadatos para conservar su identidad y tamaño
     /// revisados.
-    fn from_meta(path: PathBuf, meta: &fs::Metadata) -> Self {
+    fn from_meta(root: &Path, path: PathBuf, meta: &fs::Metadata) -> Self {
         Self {
+            root: root.to_owned(),
+            stamp: super::storage_analyzer::Stamp::new(meta),
             kind: FileKind::of(&path),
             size: meta.len(),
             modified: meta.modified().ok(),
@@ -145,6 +149,7 @@ impl FoundFile {
     /// moverlo.
     pub fn trash_target(&self) -> TrashTarget {
         TrashTarget {
+            inventory: std::sync::Arc::new([(self.path.clone(), self.stamp.clone())].into()),
             path: self.path.clone(),
             kind: StorageNodeKind::File,
             size: self.size,
@@ -184,24 +189,39 @@ fn regular_files<'a>(
 }
 
 /// Reúne y ordena los archivos grandes para facilitar la revisión del mayor espacio ocupado.
+#[cfg(test)]
 pub fn find_large_files(
     root: &Path,
     min_size: u64,
     seen: &AtomicUsize,
     cancelled: &AtomicBool,
 ) -> Vec<FoundFile> {
+    rank_large(
+        root,
+        min_size,
+        seen,
+        regular_files(root, |_| false, cancelled),
+    )
+}
+
+fn rank_large(
+    root: &Path,
+    min_size: u64,
+    seen: &AtomicUsize,
+    files: impl Iterator<Item = (PathBuf, fs::Metadata)>,
+) -> Vec<FoundFile> {
     let mut found = Vec::new();
     // El archivo retenido más pequeño se expulsa primero. En caso de empate, se expulsa el
     // más reciente.
     let mut ranking = BinaryHeap::new();
-    for (order, (path, meta)) in regular_files(root, |_| false, cancelled).enumerate() {
+    for (order, (path, meta)) in files.enumerate() {
         seen.fetch_add(1, Ordering::Relaxed);
         let size = meta.len();
         if size < min_size {
             continue;
         }
         let slot = if found.len() < MAX_LARGE_FILES {
-            found.push(FoundFile::from_meta(path, &meta));
+            found.push(FoundFile::from_meta(root, path, &meta));
             found.len() - 1
         } else {
             let mut smallest = ranking.peek_mut().expect("full result set has a ranking");
@@ -209,7 +229,7 @@ pub fn find_large_files(
             if size <= cutoff {
                 continue;
             }
-            found[slot] = FoundFile::from_meta(path, &meta);
+            found[slot] = FoundFile::from_meta(root, path, &meta);
             *smallest = (Reverse(size), order, slot);
             continue;
         };
@@ -253,35 +273,52 @@ pub struct DuplicateProgress {
 
 /// Confirma contenido idéntico mediante hashes y ordena por espacio desperdiciado; omite
 /// carpetas ocultas y compilaciones regenerables para no proponer copias esperables.
+#[cfg(test)]
 pub fn find_duplicates(
     root: &Path,
     min_size: u64,
     progress: &DuplicateProgress,
     cancelled: &AtomicBool,
 ) -> Vec<DuplicateGroup> {
-    const SKIP: &[&str] = &["node_modules", "target", "venv", "__pycache__", "build"];
-    let skip_dir = |path: &Path| {
-        let name = path
-            .file_name()
-            .map(|n| n.to_string_lossy())
-            .unwrap_or_default();
-        name.starts_with('.') || SKIP.contains(&name.as_ref())
-    };
+    scan_large(root, min_size, progress, cancelled).1
+}
 
-    // 1. Mismo tamaño. Los enlaces duros comparten sus datos, así que cada inodo cuenta una
-    // vez.
+/// Comparte la lectura de metadatos. Solo la detección de duplicados excluye
+/// directorios ocultos y de compilación y colapsa enlaces duros.
+pub fn scan_large(
+    root: &Path,
+    min_size: u64,
+    progress: &DuplicateProgress,
+    cancelled: &AtomicBool,
+) -> (Vec<FoundFile>, Vec<DuplicateGroup>) {
     let mut by_size: HashMap<u64, Vec<FoundFile>> = HashMap::new();
     let mut inodes = HashSet::new();
-    for (path, meta) in regular_files(root, skip_dir, cancelled) {
-        progress.files_seen.fetch_add(1, Ordering::Relaxed);
-        if meta.len() < min_size.max(1) || !inodes.insert((meta.dev(), meta.ino())) {
-            continue;
+    let files = regular_files(root, |_| false, cancelled).inspect(|(path, meta)| {
+        if meta.len() < min_size.max(1) {
+            return;
         }
-        by_size
-            .entry(meta.len())
-            .or_default()
-            .push(FoundFile::from_meta(path, &meta));
-    }
+        let hidden = path
+            .strip_prefix(root)
+            .ok()
+            .and_then(Path::parent)
+            .is_some_and(|dir| {
+                dir.iter().any(|part| {
+                    let name = part.to_string_lossy();
+                    name.starts_with('.')
+                        || matches!(
+                            name.as_ref(),
+                            "node_modules" | "target" | "venv" | "__pycache__" | "build"
+                        )
+                })
+            });
+        if !hidden && inodes.insert((meta.dev(), meta.ino())) {
+            by_size
+                .entry(meta.len())
+                .or_default()
+                .push(FoundFile::from_meta(root, path.clone(), meta));
+        }
+    });
+    let large = rank_large(root, min_size, &progress.files_seen, files);
     let candidates: Vec<Vec<FoundFile>> = by_size
         .into_values()
         .filter(|files| files.len() > 1)
@@ -311,10 +348,10 @@ pub fn find_duplicates(
         })
         .collect();
     if cancelled.load(Ordering::Relaxed) {
-        return Vec::new();
+        return (large, Vec::new());
     }
     groups.sort_by_key(|g| std::cmp::Reverse(g.wasted()));
-    groups
+    (large, groups)
 }
 
 /// Divide los candidatos según una clave para reducir las comparaciones de duplicados.

@@ -21,6 +21,7 @@ type ScanJob = Arc<dyn Fn(CleanPageKind, Arc<AtomicBool>) -> Vec<CleanItem> + Se
 struct Slot {
     items: Option<Inventory>,
     loading: bool,
+    failed: bool,
     revision: u64,
     /// Revisión de preferencias con la que se analizaron los elementos.
     settings: u64,
@@ -89,6 +90,9 @@ impl CleanScanStore {
     /// Consulta si hay un análisis pendiente para mostrar su indicador de carga.
     pub fn loading(&self, kind: CleanPageKind) -> bool {
         self.0.slots.borrow()[kind.index()].loading
+    }
+    pub fn failed(&self, kind: CleanPageKind) -> bool {
+        self.0.slots.borrow()[kind.index()].failed
     }
     /// Consulta si hay trabajo en curso para evitar operaciones incompatibles.
     pub fn busy(&self) -> bool {
@@ -167,11 +171,12 @@ impl CleanScanStore {
             let settings = (self.0.settings_revision)();
             // Los elementos analizados antes de que cambiara una preferencia de limpieza se
             // vuelven a analizar en la siguiente visita; otras preferencias los conservan.
-            let current = slot.items.is_some() && slot.settings == settings;
+            let current = !slot.failed && slot.items.is_some() && slot.settings == settings;
             if slot.loading || (!force && current) {
                 return;
             }
             slot.settings = settings;
+            slot.failed = false;
             slot.loading = true;
             slot.pending = RemovalUpdate::default();
         }
@@ -192,19 +197,25 @@ impl CleanScanStore {
         });
         let weak = Rc::downgrade(&self.0);
         glib::spawn_future_local(async move {
-            if let Ok(items) = recv.recv().await {
-                if let Some(state) = weak.upgrade() {
-                    {
-                        let mut slots = state.slots.borrow_mut();
-                        let slot = &mut slots[kind.index()];
-                        if slot.revision == revision || slot.items.is_none() {
-                            slot.items = Some(filter_removed(items, &slot.pending));
-                        }
-                        slot.loading = false;
+            let received = recv.recv().await;
+            let Some(state) = weak.upgrade() else { return };
+            {
+                let mut slots = state.slots.borrow_mut();
+                let slot = &mut slots[kind.index()];
+                slot.loading = false;
+                match received {
+                    Ok(items) if slot.revision == revision || slot.items.is_none() => {
+                        slot.items = Some(filter_removed(items, &slot.pending));
                     }
-                    Self(state).notify(kind);
+                    Ok(_) => {}
+                    Err(_) => {
+                        tracing::warn!("Scan worker stopped without results");
+                        slot.failed = true;
+                        slot.items = None;
+                    }
                 }
             }
+            Self(state).notify(kind);
         });
     }
     /// Descuenta los objetivos limpiados para sincronizar las instantáneas conservando los
@@ -582,5 +593,30 @@ mod tests {
             assert!(!Arc::ptr_eq(&inventory, &store.items(kind).unwrap()));
             assert_eq!(calls.load(Ordering::SeqCst), 4);
         });
+    }
+
+    #[test]
+    fn closed_scan_channel_releases_waiters_and_allows_retry() {
+        let context = glib::MainContext::new();
+        context
+            .with_thread_default(|| {
+                context.block_on(async {
+                    let first = AtomicBool::new(true);
+                    let store = CleanScanStore::with_job(Arc::new(move |_, _| {
+                        if first.swap(false, Ordering::Relaxed) {
+                            panic!("simulated worker failure");
+                        }
+                        vec![]
+                    }));
+                    let kind = CleanPageKind::AppCaches;
+                    store.request(kind, false);
+                    store.wait_ready().await;
+                    assert!(!store.busy() && store.items(kind).is_none() && store.failed(kind));
+                    store.request(kind, false);
+                    store.wait_ready().await;
+                    assert!(store.items(kind).is_some() && !store.failed(kind));
+                })
+            })
+            .unwrap();
     }
 }

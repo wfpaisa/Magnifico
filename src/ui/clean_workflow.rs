@@ -13,10 +13,7 @@ use crate::{
 };
 use gtk4::prelude::*;
 use libadwaita::prelude::*;
-use std::sync::{
-    atomic::{AtomicBool, Ordering},
-    Arc,
-};
+use std::sync::{atomic::Ordering, Arc};
 
 type Selection = Vec<(CleanPageKind, Arc<CleanItem>)>;
 const KINDS: [CleanPageKind; 3] = [
@@ -222,8 +219,8 @@ fn run(
             scan.merge(item.scan.clone());
         }
         clean_sources::revalidate_versions(&mut scan);
-        let cancel = Arc::new(AtomicBool::new(false));
-        let result = Cleaner::with_options_and_cancellation(options, cancel.clone())
+        let cancel = progress.cancelled.clone();
+        let mut result = Cleaner::with_options_and_cancellation(options, cancel.clone())
             .with_progress(progress.clone())
             .clean(&scan);
         let mut completed = Vec::new();
@@ -237,12 +234,14 @@ fn run(
                     Ok(_) => {
                         progress.bytes_done.fetch_add(item.bytes, Ordering::Relaxed);
                         progress.files_done.fetch_add(1, Ordering::Relaxed);
+                        result.bytes_freed = result.bytes_freed.saturating_add(item.bytes);
                         completed.push(item.title.clone());
                     }
                     Err(error) => errors.push(format!("{}: {}", item.title, error)),
                 }
             }
         }
+        result.cancelled |= cancel.load(Ordering::Relaxed);
         let mut report = tr_args(
             "Freed {size} from selected files.",
             &[("{size}", &result.formatted_bytes_freed())],

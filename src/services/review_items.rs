@@ -107,9 +107,11 @@ fn build(
         if meta.file_type().is_symlink() {
             continue;
         }
-        let (size, modified) = measure(path, &meta);
+        let mut inventory = super::storage_analyzer::Inventory::new();
+        let (size, modified) = measure(path, &meta, &mut inventory);
         newest = newest.max(modified);
         targets.push(TrashTarget {
+            inventory: inventory.into(),
             path: path.clone(),
             kind: if meta.is_dir() {
                 StorageNodeKind::Directory
@@ -135,8 +137,13 @@ fn build(
 }
 
 /// Calcula el tamaño del elemento sin seguir enlaces para informar del espacio revisado.
-fn measure(path: &Path, meta: &fs::Metadata) -> (u64, Option<SystemTime>) {
+fn measure(
+    path: &Path,
+    meta: &fs::Metadata,
+    inventory: &mut super::storage_analyzer::Inventory,
+) -> (u64, Option<SystemTime>) {
     if !meta.is_dir() {
+        inventory.insert(path.to_owned(), super::storage_analyzer::Stamp::new(meta));
         return (meta.blocks() * 512, meta.modified().ok());
     }
     let mut bytes = 0;
@@ -148,6 +155,10 @@ fn measure(path: &Path, meta: &fs::Metadata) -> (u64, Option<SystemTime>) {
         .flatten()
     {
         if let Ok(meta) = entry.metadata() {
+            inventory.insert(
+                entry.path().to_owned(),
+                super::storage_analyzer::Stamp::new(&meta),
+            );
             bytes += meta.blocks() * 512;
             if meta.is_file() {
                 newest = newest.max(meta.modified().ok());
@@ -253,6 +264,12 @@ pub fn trash(
 ) -> TrashResult {
     let mut result = TrashResult::default();
     for target in items.iter().flat_map(|i| i.targets.iter()) {
+        if progress.is_some_and(|p| p.cancelled.load(std::sync::atomic::Ordering::Relaxed)) {
+            result
+                .failed
+                .push((target.path.clone(), crate::i18n::tr("Cleaning cancelled.")));
+            break;
+        }
         let Some(root) = target.path.parent() else {
             continue;
         };

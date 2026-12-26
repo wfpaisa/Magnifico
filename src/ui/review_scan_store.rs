@@ -15,11 +15,13 @@ use std::{
     path::PathBuf,
     rc::Rc,
     sync::{
-        atomic::{AtomicBool, AtomicUsize, Ordering},
+        atomic::{AtomicBool, Ordering},
         Arc,
     },
 };
 
+#[cfg(test)]
+use std::sync::atomic::AtomicUsize;
 pub const DEFAULT_MINIMUM: u64 = 200_000_000;
 #[derive(Clone, Copy, Debug)]
 pub enum Kind {
@@ -54,6 +56,7 @@ pub struct FilePreview {
 }
 #[derive(Clone, Default)]
 pub struct LargeInventory {
+    pub groups: Vec<Vec<PathBuf>>,
     pub files: Vec<FoundFile>,
     pub duplicates: HashSet<PathBuf>,
     pub previews: HashMap<PathBuf, Arc<FilePreview>>,
@@ -76,6 +79,14 @@ pub struct AppInventory {
     pub leftovers: Vec<AppLeftover>,
 }
 impl LargeInventory {
+    /// Conserva la copia preferida mientras al menos dos rutas sigan presentes.
+    pub fn keep_copies(&self) -> HashSet<PathBuf> {
+        self.groups
+            .iter()
+            .filter_map(|g| g.first().cloned())
+            .collect()
+    }
+
     /// Obtiene el espacio contabilizado para alimentar los resúmenes del inventario.
     pub fn bytes(&self) -> u64 {
         self.files.iter().map(|f| f.size).sum()
@@ -351,7 +362,11 @@ impl Inventory {
                 }
                 let inventory = Arc::make_mut(snapshot);
                 inventory.files.retain(|f| !update.removes(&f.path));
-                inventory.duplicates.retain(|p| !update.removes(p));
+                inventory.groups.retain_mut(|group| {
+                    group.retain(|path| !update.removes(path));
+                    group.len() > 1
+                });
+                inventory.duplicates = inventory.groups.iter().flatten().cloned().collect();
                 inventory.previews.retain(|p, _| !update.removes(p));
             }
             Self::Items(snapshot) => {
@@ -558,19 +573,19 @@ fn scan(
             let mut files = Vec::new();
             let mut groups = Vec::new();
             for root in services::disk_scope::user_roots(&home) {
-                files.extend(services::find_large_files(
-                    &root,
-                    minimum,
-                    &AtomicUsize::new(0),
-                    cancel,
-                ));
-                groups.extend(services::find_duplicates(
+                let (large, copies) = services::scan_large(
                     &root,
                     minimum,
                     &services::DuplicateProgress::default(),
                     cancel,
-                ));
+                );
+                files.extend(large);
+                groups.extend(copies);
             }
+            let group_paths = groups
+                .iter()
+                .map(|g| g.files.iter().map(|f| f.path.clone()).collect())
+                .collect();
             let duplicates = groups
                 .iter()
                 .flat_map(|g| g.files.iter().map(|f| f.path.clone()))
@@ -582,9 +597,7 @@ fn scan(
                 }
             }
             let mut media = media.lock().unwrap();
-            media
-                .previews
-                .retain(|path, _| files.iter().any(|f| &f.path == path));
+            media.previews.retain(|path, _| seen.contains(path));
             let previews = files
                 .iter()
                 .map(|f| {
@@ -598,6 +611,7 @@ fn scan(
                 })
                 .collect();
             Ok(Inventory::Large(Arc::new(LargeInventory {
+                groups: group_paths,
                 files,
                 duplicates,
                 previews,
@@ -772,6 +786,7 @@ mod tests {
     /// compartido.
     fn target(path: &str, size: u64) -> services::TrashTarget {
         services::TrashTarget {
+            inventory: Default::default(),
             path: path.into(),
             size,
             kind: services::StorageNodeKind::Directory,
@@ -1014,6 +1029,7 @@ mod tests {
         );
         assert_eq!(files.len(), 3);
         let large = Arc::new(LargeInventory {
+            groups: vec![files.iter().map(|f| f.path.clone()).collect()],
             duplicates: files.iter().map(|file| file.path.clone()).collect(),
             previews: files
                 .iter()
@@ -1083,7 +1099,7 @@ mod tests {
         assert!(!Arc::ptr_eq(&large, &remaining));
         assert_eq!(remaining.files[0].path, similar);
         assert_eq!(remaining.bytes(), 10);
-        assert_eq!(remaining.duplicates, HashSet::from([similar.clone()]));
+        assert!(remaining.duplicates.is_empty());
         assert_eq!(remaining.previews.len(), 1);
         assert_eq!(remaining.previews[&similar].icon.as_deref(), Some("icon"));
         for kind in [Kind::Models, Kind::Games] {
@@ -1172,5 +1188,61 @@ mod tests {
                 })
             })
             .unwrap();
+    }
+
+    #[test]
+    fn duplicate_groups_keep_one_path_and_disappear_at_one() {
+        let d = tempfile::tempdir().unwrap();
+        let root = d.path().join("second-volume");
+        std::fs::create_dir(&root).unwrap();
+        for (name, content) in [
+            ("a", "one"),
+            ("b", "one"),
+            ("c", "two"),
+            ("d", "two"),
+            ("e", "two"),
+        ] {
+            std::fs::write(root.join(name), content).unwrap();
+        }
+        let (files, groups) =
+            services::scan_large(&root, 1, &Default::default(), &AtomicBool::new(false));
+        assert!(files.iter().all(|f| f.root == root));
+        let groups: Vec<Vec<PathBuf>> = groups
+            .into_iter()
+            .map(|g| g.files.into_iter().map(|f| f.path).collect())
+            .collect();
+        let mut inv = Inventory::Large(Arc::new(LargeInventory {
+            files,
+            duplicates: groups.iter().flatten().cloned().collect(),
+            groups,
+            ..Default::default()
+        }));
+        let Inventory::Large(s) = &inv else {
+            unreachable!()
+        };
+        let keep = s.keep_copies();
+        assert_eq!(keep.len(), 2);
+        assert!(s
+            .groups
+            .iter()
+            .all(|g| g.iter().filter(|p| keep.contains(*p)).count() == 1));
+        let paths = s.duplicates.difference(&keep).cloned().collect();
+        inv.remove(&RemovalUpdate {
+            paths,
+            ..Default::default()
+        });
+        let Inventory::Large(s) = inv else {
+            unreachable!()
+        };
+        assert_eq!(s.files.len(), 2);
+        assert!(s.duplicates.is_empty());
+        let file = &s.files[0];
+        let result = services::remove_with_progress(
+            &file.root,
+            &[file.trash_target()],
+            crate::models::RemovalMethod::Permanent,
+            None,
+        );
+        assert_eq!(result.moved.len(), 1);
     }
 }

@@ -57,8 +57,39 @@ impl StorageNode {
     }
 }
 
+/// Identidad y longitud lógica para validar, bloques asignados para descontar.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Stamp {
+    dev: u64,
+    ino: u64,
+    kind: u32,
+    length: u64,
+    modified: Option<SystemTime>,
+    allocated: u64,
+}
+impl Stamp {
+    pub(crate) fn new(m: &fs::Metadata) -> Self {
+        Self {
+            dev: m.dev(),
+            ino: m.ino(),
+            kind: m.mode() & libc::S_IFMT,
+            length: m.len(),
+            modified: m.modified().ok(),
+            allocated: allocated_size(m),
+        }
+    }
+    fn matches(&self, m: &fs::Metadata) -> bool {
+        self.dev == m.dev()
+            && self.ino == m.ino()
+            && self.kind == m.mode() & libc::S_IFMT
+            && (m.is_dir() || (self.length == m.len() && self.modified == m.modified().ok()))
+    }
+}
+pub(crate) type Inventory = std::collections::BTreeMap<PathBuf, Stamp>;
+
 #[derive(Debug, Clone)]
 pub struct StorageAnalysis {
+    pub(crate) inventory: Arc<Inventory>,
     pub root: StorageNode,
     pub files_scanned: usize,
     pub directories_scanned: usize,
@@ -75,44 +106,104 @@ impl StorageAnalysis {
     /// tamaño o de hijos, para mantener correctos los totales del árbol.
     pub fn apply_removed(&mut self, update: &super::removal_update::RemovalUpdate) -> bool {
         if update.removes(&self.root.path) {
+            self.inventory = Default::default();
             self.root.children.clear();
             self.root.size = 0;
             self.files_scanned = 0;
             self.directories_scanned = 1;
             return true;
         }
-        let visible: Vec<_> = update
+        // Agrupa los descuentos por ancestro. Una segunda notificación ya no
+        // encuentra la ruta en el inventario, aunque estuviera oculta por el filtro.
+        let mut discounts: HashMap<PathBuf, u64> = HashMap::new();
+        let inventory = Arc::make_mut(&mut self.inventory);
+        let mut removed = HashSet::new();
+        for path in update
             .paths
             .iter()
-            .filter(|p| self.root.find(p).is_some())
-            .cloned()
-            .collect();
-        let mut changed = !visible.is_empty();
-        /// Resta tamaños y recuentos sin desbordamientos para actualizar los nodos afectados
-        /// por eliminaciones.
-        fn discount(node: &mut StorageNode, path: &Path, bytes: u64) {
-            if !path.starts_with(&node.path) {
-                return;
+            .filter(|p| p.starts_with(&self.root.path))
+        {
+            if !inventory.contains_key(path) {
+                continue;
             }
-            node.size = node.size.saturating_sub(bytes);
-            for child in &mut node.children {
-                discount(child, path, bytes);
+            let paths: Vec<_> = inventory
+                .range(path.clone()..)
+                .take_while(|(p, _)| p.starts_with(path))
+                .map(|(p, _)| p.clone())
+                .collect();
+            for p in paths {
+                let Some(stamp) = inventory.remove(&p) else {
+                    continue;
+                };
+                if stamp.kind == libc::S_IFDIR {
+                    self.directories_scanned = self.directories_scanned.saturating_sub(1);
+                } else {
+                    self.files_scanned = self.files_scanned.saturating_sub(1);
+                }
+                for parent in p
+                    .ancestors()
+                    .skip(1)
+                    .take_while(|a| a.starts_with(&self.root.path))
+                {
+                    *discounts.entry(parent.to_owned()).or_default() += stamp.allocated;
+                }
+                removed.insert(p);
             }
         }
-        for (path, bytes) in &update.sizes {
-            if *bytes > 0
-                && path.starts_with(&self.root.path)
-                && self.root.find(path).is_none()
-                && !visible.iter().any(|parent| path.starts_with(parent))
+        // Algunos sistemas de archivos cambian la asignación del directorio al
+        // retirar hijos. Actualiza ese coste únicamente para los ancestros afectados.
+        let mut growth = HashMap::<PathBuf, u64>::new();
+        for path in discounts.keys().cloned().collect::<Vec<_>>() {
+            let Some(stamp) = inventory.get_mut(&path) else {
+                continue;
+            };
+            let Ok(meta) = fs::symlink_metadata(&path) else {
+                continue;
+            };
+            if !stamp.matches(&meta) {
+                continue;
+            }
+            let new = allocated_size(&meta);
+            if new == stamp.allocated {
+                continue;
+            }
+            for ancestor in path
+                .ancestors()
+                .take_while(|a| a.starts_with(&self.root.path))
             {
-                discount(&mut self.root, path, *bytes);
-                changed = true;
+                *discounts.entry(ancestor.to_owned()).or_default() +=
+                    stamp.allocated.saturating_sub(new);
+                *growth.entry(ancestor.to_owned()).or_default() +=
+                    new.saturating_sub(stamp.allocated);
             }
+            stamp.allocated = new;
         }
-        self.remove_paths(&visible);
-        changed
+        fn apply(
+            growth: &HashMap<PathBuf, u64>,
+            node: &mut StorageNode,
+            removed: &HashSet<PathBuf>,
+            discounts: &HashMap<PathBuf, u64>,
+        ) {
+            let Some(bytes) = discounts.get(&node.path) else {
+                return;
+            };
+            node.size = node
+                .size
+                .saturating_sub(*bytes)
+                .saturating_add(growth.get(&node.path).copied().unwrap_or(0));
+            node.children.retain_mut(|child| {
+                if removed.contains(&child.path) {
+                    return false;
+                }
+                apply(growth, child, removed, discounts);
+                true
+            });
+        }
+        apply(&growth, &mut self.root, &removed, &discounts);
+        !removed.is_empty()
     }
 
+    #[cfg(test)]
     /// Retira varias rutas del árbol sin contabilizar dos veces descendientes ya cubiertos.
     pub fn remove_paths(&mut self, removed: &[PathBuf]) {
         /// Retira una ruta y ajusta sus ancestros para mantener consistentes los totales del
@@ -243,6 +334,7 @@ pub fn analyze_storage(
     let mut files_scanned = 0usize;
     let mut directories_scanned = 0usize;
     let mut root_node = None;
+    let mut inventory = Inventory::new();
 
     let child_limit = options.max_children_per_directory.max(1);
     let walker = WalkDir::new(&root)
@@ -298,6 +390,7 @@ pub fn analyze_storage(
                 continue;
             }
 
+            inventory.insert(path.to_owned(), Stamp::new(&metadata));
             files_scanned += 1;
             let size = allocated_size(&metadata);
             let Some(parent) = path.parent() else {
@@ -326,6 +419,7 @@ pub fn analyze_storage(
             continue;
         }
 
+        inventory.insert(path.to_owned(), Stamp::new(&metadata));
         directories_scanned += 1;
         let mut accumulator = accumulators.remove(path).unwrap_or_default();
         accumulator.size = accumulator.size.saturating_add(allocated_size(&metadata));
@@ -358,6 +452,7 @@ pub fn analyze_storage(
 
     let root = root_node.ok_or_else(|| StorageAnalysisError::InvalidRoot(root.clone()))?;
     Ok(StorageAnalysis {
+        inventory: Arc::new(inventory),
         root,
         files_scanned,
         directories_scanned,
@@ -377,6 +472,7 @@ fn allocated_size(metadata: &fs::Metadata) -> u64 {
 
 #[derive(Debug, Clone)]
 pub struct TrashTarget {
+    pub(crate) inventory: Arc<Inventory>,
     pub path: PathBuf,
     pub kind: StorageNodeKind,
     pub size: u64,
@@ -384,10 +480,10 @@ pub struct TrashTarget {
     pub inode: u64,
 }
 
-impl From<&StorageNode> for TrashTarget {
-    /// Convierte los datos de origen al tipo de destino para reutilizarlos en este flujo.
-    fn from(node: &StorageNode) -> Self {
+impl TrashTarget {
+    pub(crate) fn from_scan(node: &StorageNode, inventory: Arc<Inventory>) -> Self {
         Self {
+            inventory,
             path: node.path.clone(),
             kind: node.kind,
             size: node.size,
@@ -450,14 +546,35 @@ pub fn remove_with_progress(
 ) -> TrashResult {
     let mut result = TrashResult::default();
     let targets = normalize_targets(targets);
-    let cancelled = AtomicBool::new(false);
+    let idle = AtomicBool::new(false);
+    let cancelled = progress.map_or(&idle, |p| p.cancelled.as_ref());
+    let open = super::open_files::open_file_ids();
 
     for target in targets {
+        if cancelled.load(Ordering::Relaxed) {
+            result
+                .failed
+                .push((target.path, crate::i18n::tr("Cleaning cancelled.")));
+            break;
+        }
         if let Err(reason) = validate_trash_target(scan_root, &target) {
             result.failed.push((target.path.clone(), reason));
             continue;
         }
 
+        let entries = match verified_entries(&target, &open, cancelled) {
+            Ok(entries) => entries,
+            Err(e) => {
+                result.failed.push((target.path, e));
+                continue;
+            }
+        };
+        if cancelled.load(Ordering::Relaxed) {
+            result
+                .failed
+                .push((target.path, crate::i18n::tr("Cleaning cancelled.")));
+            break;
+        }
         let removed = match method {
             RemovalMethod::Trash => {
                 match gio::File::for_path(&target.path).trash(None::<&gio::Cancellable>) {
@@ -469,8 +586,17 @@ pub fn remove_with_progress(
                     Err(error) => Err(error.to_string()),
                 }
             }
-            RemovalMethod::Permanent => delete_target(&target, false, &cancelled),
-            RemovalMethod::Secure => delete_target(&target, true, &cancelled),
+            RemovalMethod::Permanent | RemovalMethod::Secure => {
+                delete_target(
+                    &target,
+                    entries,
+                    method == RemovalMethod::Secure,
+                    cancelled,
+                    &mut result,
+                    progress,
+                );
+                continue;
+            }
         };
         match removed {
             Ok(()) => {
@@ -480,47 +606,116 @@ pub fn remove_with_progress(
                         .fetch_add(target.size, Ordering::Relaxed);
                     progress.files_done.fetch_add(1, Ordering::Relaxed);
                 }
-                if method != RemovalMethod::Trash {
-                    result.deleted_bytes += target.size;
-                }
+
                 result.moved.push((target.path, target.size));
             }
             Err(error) => result.failed.push((target.path, error)),
         }
     }
 
+    if cancelled.load(Ordering::Relaxed) {
+        result.give_up_no_space();
+    }
     result
 }
 
-/// Borra un objetivo ya revalidado sin pasar por la papelera. Con `secure`, sobrescribe cada
-/// archivo antes de desenlazarlo. No sigue enlaces simbólicos: solo retira el enlace.
-fn delete_target(target: &TrashTarget, secure: bool, cancelled: &AtomicBool) -> Result<(), String> {
-    let remove_file = |path: &Path| -> std::io::Result<()> {
-        let meta = fs::symlink_metadata(path)?;
-        if secure && meta.file_type().is_file() {
-            super::secure_delete::secure_delete_file(path, &meta, cancelled).map(|_| ())
-        } else {
-            fs::remove_file(path)
+/// Comprueba todos los hijos, incluidos los que no cabían en la vista.
+fn verified_entries(
+    target: &TrashTarget,
+    open: &HashSet<(u64, u64)>,
+    cancel: &AtomicBool,
+) -> Result<Vec<PathBuf>, String> {
+    let mut paths = Vec::new();
+    let changed = || "The selected item changed after the scan; scan again first".to_string();
+    for entry in WalkDir::new(&target.path)
+        .follow_root_links(false)
+        .follow_links(false)
+        .same_file_system(true)
+        .contents_first(true)
+    {
+        if cancel.load(Ordering::Relaxed) {
+            return Err(crate::i18n::tr("Cleaning cancelled."));
         }
-    };
-    let outcome = if target.kind == StorageNodeKind::Directory {
-        WalkDir::new(&target.path)
-            .follow_links(false)
-            .same_file_system(true)
-            .contents_first(true)
-            .into_iter()
-            .try_for_each(|entry| {
-                let entry = entry.map_err(std::io::Error::from)?;
-                if entry.file_type().is_dir() {
-                    fs::remove_dir(entry.path())
-                } else {
-                    remove_file(entry.path())
-                }
-            })
-    } else {
-        remove_file(&target.path)
-    };
-    outcome.map_err(|error| error.to_string())
+        let entry = entry.map_err(|e| e.to_string())?;
+        let m = entry.metadata().map_err(|e| e.to_string())?;
+        if m.dev() != target.device
+            || m.uid() != unsafe { libc::getuid() }
+            || !(m.is_file() || m.is_dir() || m.is_symlink())
+            || !target
+                .inventory
+                .get(entry.path())
+                .is_some_and(|stamp| stamp.matches(&m))
+        {
+            return Err(changed());
+        }
+        if open.contains(&(m.dev(), m.ino())) {
+            return Err(format!("In use: {}", entry.path().display()));
+        }
+        paths.push(entry.into_path());
+    }
+    if paths.len()
+        != target
+            .inventory
+            .range(target.path.clone()..)
+            .take_while(|(p, _)| p.starts_with(&target.path))
+            .count()
+    {
+        return Err(changed());
+    }
+    Ok(paths)
+}
+
+/// Si una retirada falla, publica únicamente los hijos que sí se eliminaron.
+fn delete_target(
+    target: &TrashTarget,
+    entries: Vec<PathBuf>,
+    secure: bool,
+    cancel: &AtomicBool,
+    result: &mut TrashResult,
+    progress: Option<&super::CleanProgress>,
+) {
+    let mut done = Vec::new();
+    let mut partial = 0;
+    for path in entries {
+        let remove = || -> std::io::Result<()> {
+            if cancel.load(Ordering::Relaxed) {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::Interrupted,
+                    "Cancelled",
+                ));
+            }
+            let m = fs::symlink_metadata(&path)?;
+            if !target.inventory[&path].matches(&m) {
+                return Err(std::io::Error::other("Changed after scan"));
+            }
+            if m.is_dir() {
+                fs::remove_dir(&path)
+            } else if secure && m.is_file() {
+                super::secure_delete::secure_delete_file(&path, &m, cancel).map(|_| ())
+            } else {
+                fs::remove_file(&path)
+            }
+        };
+        if let Err(error) = remove() {
+            result.failed.push((path, error.to_string()));
+            result.moved.extend(done);
+            result.deleted_bytes += partial;
+            return;
+        }
+        let size = target.inventory[&path].allocated.min(target.size - partial);
+        partial += size;
+        if let Some(p) = progress {
+            p.bytes_done.fetch_add(size, Ordering::Relaxed);
+        }
+        done.push((path, size));
+    }
+    if let Some(p) = progress {
+        p.bytes_done
+            .fetch_add(target.size - partial, Ordering::Relaxed);
+        p.files_done.fetch_add(1, Ordering::Relaxed);
+    }
+    result.deleted_bytes += target.size;
+    result.moved.push((target.path.clone(), target.size));
 }
 
 /// Elimina rutas repetidas y descendientes de carpetas seleccionadas para no procesar el mismo
@@ -618,6 +813,7 @@ mod tests {
             }
         }
         StorageAnalysis {
+            inventory: Default::default(),
             root: node(
                 "/scan",
                 200,
@@ -650,6 +846,23 @@ mod tests {
         let mut analysis = removal_analysis();
         let original = analysis.root.size;
         analysis.root.size += 10;
+        for (path, kind, size) in [
+            ("/scan/hidden", libc::S_IFREG, 10),
+            ("/scan/a/b", libc::S_IFDIR, 50),
+            ("/scan/a/b/one", libc::S_IFREG, 60),
+        ] {
+            Arc::make_mut(&mut analysis.inventory).insert(
+                path.into(),
+                Stamp {
+                    dev: 1,
+                    ino: 1,
+                    kind,
+                    length: 0,
+                    modified: None,
+                    allocated: size,
+                },
+            );
+        }
         let update = super::super::removal_update::RemovalUpdate {
             paths: [
                 "/scan/hidden".into(),
@@ -924,6 +1137,7 @@ mod tests {
     #[test]
     fn target_normalization_removes_descendants_of_selected_folders() {
         let parent = TrashTarget {
+            inventory: Default::default(),
             path: PathBuf::from("/tmp/analyzer/parent"),
             kind: StorageNodeKind::Directory,
             size: 100,
@@ -931,6 +1145,7 @@ mod tests {
             inode: 1,
         };
         let child = TrashTarget {
+            inventory: Default::default(),
             path: parent.path.join("child.bin"),
             kind: StorageNodeKind::File,
             size: 50,
@@ -948,6 +1163,7 @@ mod tests {
     #[test]
     fn normalization_preserves_first_duplicate_and_similarly_named_siblings() {
         let folder = TrashTarget {
+            inventory: Default::default(),
             path: PathBuf::from("/root/data"),
             kind: StorageNodeKind::Directory,
             size: 0,
@@ -955,12 +1171,14 @@ mod tests {
             inode: 1,
         };
         let file = TrashTarget {
+            inventory: Default::default(),
             path: PathBuf::from("/root/data-old/file"),
             kind: StorageNodeKind::File,
             inode: 2,
             ..folder.clone()
         };
         let duplicate = TrashTarget {
+            inventory: Default::default(),
             inode: 3,
             ..file.clone()
         };
@@ -975,6 +1193,7 @@ mod tests {
         let root = fs::canonicalize(directory.path()).unwrap();
         let metadata = fs::metadata(&root).unwrap();
         let target = TrashTarget {
+            inventory: Default::default(),
             path: root.clone(),
             kind: StorageNodeKind::Directory,
             size: allocated_size(&metadata),
@@ -994,6 +1213,7 @@ mod tests {
         fs::write(&file, b"original").unwrap();
         let metadata = fs::metadata(&file).unwrap();
         let target = TrashTarget {
+            inventory: Default::default(),
             path: file.clone(),
             kind: StorageNodeKind::File,
             size: allocated_size(&metadata),
@@ -1015,6 +1235,15 @@ mod tests {
         let target_of = |path: &Path, kind| {
             let metadata = fs::metadata(path).unwrap();
             TrashTarget {
+                inventory: Arc::new(
+                    WalkDir::new(path)
+                        .into_iter()
+                        .map(|e| {
+                            let e = e.unwrap();
+                            (e.path().to_owned(), Stamp::new(&e.metadata().unwrap()))
+                        })
+                        .collect(),
+                ),
                 path: path.to_path_buf(),
                 kind,
                 size: 10,
@@ -1048,5 +1277,152 @@ mod tests {
         assert!(result.failed.is_empty(), "{:?}", result.failed);
         assert_eq!(result.deleted_bytes, 10);
         assert!(!folder.exists());
+    }
+
+    fn audited(root: &Path, minimum_size: u64) -> StorageAnalysis {
+        analyze_storage(
+            root,
+            StorageScanOptions {
+                minimum_size,
+                ..Default::default()
+            },
+            Arc::new(AtomicBool::new(false)),
+        )
+        .unwrap()
+    }
+    fn reviewed(root: &Path, path: &Path) -> TrashTarget {
+        let scan = audited(root, 0);
+        TrashTarget::from_scan(scan.root.find(path).unwrap(), scan.inventory)
+    }
+
+    #[test]
+    fn changed_folder_and_edited_file_require_a_new_scan() {
+        let d = tempfile::tempdir().unwrap();
+        let root = d.path().canonicalize().unwrap();
+        let folder = root.join("folder");
+        fs::create_dir(&folder).unwrap();
+        let old = folder.join("old");
+        fs::write(&old, b"original").unwrap();
+        let dir = reviewed(&root, &folder);
+        let file = reviewed(&root, &old);
+        let extra = folder.join("new");
+        fs::write(&extra, b"new").unwrap();
+        let r = remove_with_progress(&root, &[dir], RemovalMethod::Permanent, None);
+        assert_eq!(r.failed.len(), 1);
+        assert!(old.exists() && extra.exists());
+        fs::write(&old, vec![3; 65536]).unwrap();
+        let r = remove_with_progress(&root, &[file], RemovalMethod::Secure, None);
+        assert_eq!(r.failed.len(), 1);
+        assert_eq!(fs::metadata(old).unwrap().len(), 65536);
+    }
+
+    #[test]
+    fn hidden_removal_matches_fresh_scan_and_is_idempotent() {
+        let d = tempfile::tempdir().unwrap();
+        let root = d.path().canonicalize().unwrap();
+        let path = root.join("small");
+        fs::write(&path, b"x").unwrap();
+        let mut scan = audited(&root, 100_000);
+        fs::remove_file(&path).unwrap();
+        let update = crate::services::removal_update::RemovalUpdate {
+            paths: [path.clone()].into(),
+            sizes: vec![(path, 1)],
+            ..Default::default()
+        };
+        assert!(scan.apply_removed(&update));
+        assert!(!scan.apply_removed(&update));
+        let fresh = audited(&root, 100_000);
+        assert_eq!(scan.root.size, fresh.root.size);
+        assert_eq!(scan.files_scanned, 0);
+    }
+
+    #[test]
+    fn open_file_blocks_secure_removal_alone_and_in_folder() {
+        let d = tempfile::tempdir().unwrap();
+        let root = d.path().canonicalize().unwrap();
+        let folder = root.join("dir");
+        fs::create_dir(&folder).unwrap();
+        let path = folder.join("open");
+        fs::write(&path, vec![1; 8192]).unwrap();
+        let mut child = std::process::Command::new("sleep")
+            .arg("10")
+            .stdin(fs::File::open(&path).unwrap())
+            .spawn()
+            .unwrap();
+        for p in [&path, &folder] {
+            let r = remove_with_progress(&root, &[reviewed(&root, p)], RemovalMethod::Secure, None);
+            assert_eq!(r.failed.len(), 1);
+            assert_eq!(r.deleted_bytes, 0);
+        }
+        child.kill().ok();
+        child.wait().unwrap();
+        assert_eq!(fs::metadata(path).unwrap().len(), 8192);
+    }
+
+    #[test]
+    fn partial_removal_only_reports_confirmed_children() {
+        let d = tempfile::tempdir().unwrap();
+        let root = d.path().canonicalize().unwrap();
+        let folder = root.join("dir");
+        fs::create_dir(&folder).unwrap();
+        let a = folder.join("a");
+        let b = folder.join("b");
+        fs::write(&a, b"one").unwrap();
+        fs::write(&b, b"two").unwrap();
+        let target = reviewed(&root, &folder);
+        fs::write(&b, b"edited").unwrap();
+        let mut r = TrashResult::default();
+        delete_target(
+            &target,
+            vec![a.clone(), b.clone(), folder.clone()],
+            false,
+            &AtomicBool::new(false),
+            &mut r,
+            None,
+        );
+        assert_eq!(r.moved.len(), 1);
+        assert_eq!(r.moved[0].0, a);
+        assert_eq!(r.failed[0].0, b);
+        assert!(folder.exists() && b.exists());
+    }
+
+    #[test]
+    fn cancelled_batch_keeps_next_target() {
+        let d = tempfile::tempdir().unwrap();
+        let root = d.path().canonicalize().unwrap();
+        let path = root.join("file");
+        fs::write(&path, b"data").unwrap();
+        let progress = crate::services::CleanProgress::default();
+        progress.cancelled.store(true, Ordering::Relaxed);
+        let r = remove_with_progress(
+            &root,
+            &[reviewed(&root, &path)],
+            RemovalMethod::Permanent,
+            Some(&progress),
+        );
+        assert!(r.moved.is_empty() && path.exists());
+    }
+
+    #[test]
+    fn indexed_update_on_wide_directory() {
+        let d = tempfile::tempdir().unwrap();
+        let root = d.path().canonicalize().unwrap();
+        for i in 0..1500 {
+            fs::write(root.join(i.to_string()), b"x").unwrap();
+        }
+        let mut scan = audited(&root, 0);
+        let paths: HashSet<_> = (0..1000).map(|i| root.join(i.to_string())).collect();
+        for p in &paths {
+            fs::remove_file(p).unwrap();
+        }
+        let update = crate::services::removal_update::RemovalUpdate {
+            paths,
+            ..Default::default()
+        };
+        let t = std::time::Instant::now();
+        assert!(scan.apply_removed(&update));
+        eprintln!("1000 removed paths in {:?}", t.elapsed());
+        assert_eq!(scan.files_scanned, 500);
+        assert_eq!(scan.root.size, audited(&root, 0).root.size);
     }
 }

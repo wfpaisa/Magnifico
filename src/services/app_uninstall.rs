@@ -1,5 +1,5 @@
 use super::{
-    app_leftovers::{self, AppLeftover, Status},
+    app_leftovers::{AppLeftover, Status},
     storage_analyzer::{StorageNodeKind, TrashTarget},
 };
 use gio::prelude::*;
@@ -195,27 +195,38 @@ fn output(program: &str, args: &[&str]) -> Option<String> {
         .success()
         .then(|| String::from_utf8_lossy(&out.stdout).trim().to_owned())
 }
-/// Mide un árbol de aplicación para estimar su ocupación sin duplicar el inventario.
-fn size_tree(path: &Path, cancel: &AtomicBool) -> u64 {
-    let mut inodes = HashSet::new();
-    walkdir::WalkDir::new(path)
-        .follow_links(false)
-        .into_iter()
-        .take_while(|_| !cancel.load(Ordering::Relaxed))
-        .flatten()
-        .filter_map(|e| e.metadata().ok())
-        .filter(|m| m.is_file() && inodes.insert((m.dev(), m.ino())))
-        .map(|m| m.len())
-        .sum()
-}
 /// Construye un objetivo de desinstalación con su identidad y ámbito para presentarlo al
 /// usuario.
 fn target(path: &Path, bytes: u64) -> Option<TrashTarget> {
+    collect_target(path, bytes, &AtomicBool::new(false))
+}
+
+fn collect_target(path: &Path, mut bytes: u64, cancel: &AtomicBool) -> Option<TrashTarget> {
     let m = fs::symlink_metadata(path).ok()?;
     if m.file_type().is_symlink() {
         return None;
     }
+    let mut inventory = super::storage_analyzer::Inventory::new();
+    let mut seen = HashSet::new();
+    for e in walkdir::WalkDir::new(path)
+        .same_file_system(true)
+        .follow_root_links(false)
+    {
+        if cancel.load(Ordering::Relaxed) {
+            return None;
+        }
+        let e = e.ok()?;
+        let meta = e.metadata().ok()?;
+        if m.is_dir() && meta.is_file() && seen.insert((meta.dev(), meta.ino())) {
+            bytes += meta.len();
+        }
+        inventory.insert(
+            e.path().to_owned(),
+            super::storage_analyzer::Stamp::new(&meta),
+        );
+    }
     Some(TrashTarget {
+        inventory: inventory.into(),
         path: path.into(),
         size: bytes,
         device: m.dev(),
@@ -544,39 +555,63 @@ pub fn scan(home: &Path, data: &[AppLeftover], cancel: &AtomicBool) -> Vec<Insta
             }
         }
     }
+    assign_data(&mut apps, data, home, cancel);
+    apps.sort_by_key(|a| a.name.to_lowercase());
+    apps
+}
+
+fn assign_data(apps: &mut [InstalledApp], data: &[AppLeftover], home: &Path, cancel: &AtomicBool) {
+    // Los alias agrupan restos, pero no acreditan la propiedad de los datos.
+    let mut owners = HashMap::new();
+    for (index, app) in apps.iter().enumerate() {
+        for name in [&app.id, &app.name] {
+            let key = name.trim_end_matches(".desktop").to_lowercase();
+            owners
+                .entry(key)
+                .and_modify(|owner| {
+                    if *owner != Some(index) {
+                        *owner = None;
+                    }
+                })
+                .or_insert(Some(index));
+        }
+    }
     let mut claimed = HashSet::new();
-    for app in &mut apps {
-        let keys: HashSet<_> = [
-            app_leftovers::normalize(&app.id),
-            app_leftovers::normalize(&app.name),
-        ]
-        .into_iter()
-        .collect();
-        for leftover in data.iter().filter(|l| {
-            l.status == Status::Installed && keys.contains(&app_leftovers::normalize(&l.key))
-        }) {
-            for location in &leftover.locations {
-                if location.complete && claimed.insert(location.target.path.clone()) {
-                    app.data_bytes += location.target.size;
-                    app.data_targets.push(location.target.clone());
-                }
+    for (index, app) in apps.iter_mut().enumerate() {
+        for location in data
+            .iter()
+            .filter(|l| l.status == Status::Installed)
+            .flat_map(|l| &l.locations)
+        {
+            let path = &location.target.path;
+            let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+                continue;
+            };
+            let key = name.trim_start_matches('.').to_lowercase();
+            if key != "jetbrains"
+                && location.complete
+                && owners.get(&key) == Some(&Some(index))
+                && claimed.insert(path.clone())
+            {
+                app.data_bytes += location.target.size;
+                app.data_targets.push(location.target.clone());
             }
         }
         // Los datos de Flatpak pueden no aparecer en el índice conservador de restos.
         if let Removal::Flatpak { id, .. } = &app.removal {
             let path = home.join(".var/app").join(id);
-            if !claimed.contains(&path) && path.is_dir() {
-                let bytes = size_tree(&path, cancel);
-                if let Some(t) = target(&path, bytes) {
+            if owners.get(&id.to_lowercase()) == Some(&Some(index))
+                && !claimed.contains(&path)
+                && path.is_dir()
+            {
+                if let Some(t) = collect_target(&path, 0, cancel) {
                     claimed.insert(path);
-                    app.data_bytes += bytes;
+                    app.data_bytes += t.size;
                     app.data_targets.push(t);
                 }
             }
         }
     }
-    apps.sort_by_key(|a| a.name.to_lowercase());
-    apps
 }
 /// Reconoce archivos AppImage para incluir aplicaciones portables en el inventario.
 fn is_appimage(path: &Path) -> bool {
@@ -609,6 +644,9 @@ pub fn uninstall_with_progress(
     method: crate::models::RemovalMethod,
     progress: Option<&super::CleanProgress>,
 ) -> Result<UninstallOutcome, String> {
+    if progress.is_some_and(|p| p.cancelled.load(Ordering::Relaxed)) {
+        return Err(crate::i18n::tr("Cleaning cancelled."));
+    }
     let managed = app.command().is_some();
     if let Some(args) = app.command() {
         let out = Command::new(&args[0])
@@ -646,7 +684,7 @@ pub fn uninstall_with_progress(
         update.uninstalled.push(app.id.clone());
     }
     if managed {
-        update.freed_bytes = app.bytes;
+        update.freed_bytes = update.freed_bytes.saturating_add(app.bytes);
     }
     Ok(UninstallOutcome {
         update,
@@ -795,5 +833,54 @@ mod tests {
                 "test"
             ]
         );
+    }
+
+    #[test]
+    fn aliases_do_not_assign_another_apps_configuration() {
+        use crate::services::app_leftovers::{Confidence, Location};
+        let temp = tempfile::tempdir().unwrap();
+        let home = temp.path();
+        let mut apps: Vec<_> = [
+            ("codium", "VSCodium"),
+            ("code", "Visual Studio Code"),
+            ("idea", "IntelliJ IDEA"),
+            ("pycharm", "PyCharm"),
+        ]
+        .into_iter()
+        .map(|(id, name)| InstalledApp {
+            id: id.into(),
+            name: name.into(),
+            icon: None,
+            bytes: 0,
+            data_bytes: 0,
+            targets: vec![],
+            data_targets: vec![],
+            removal: Removal::Trash,
+        })
+        .collect();
+        let locations = ["VSCodium", "Code", "JetBrains"].map(|name| {
+            let path = home.join(".config").join(name);
+            fs::create_dir_all(&path).unwrap();
+            Location {
+                target: target(&path, 10).unwrap(),
+                complete: true,
+                modified: None,
+            }
+        });
+        let data = AppLeftover {
+            key: "code".into(),
+            name: "Code".into(),
+            icon: None,
+            status: Status::Installed,
+            confidence: Confidence::High,
+            removed_on: None,
+            locations: locations.into(),
+        };
+        assign_data(&mut apps, &[data], home, &AtomicBool::new(false));
+        for (app, name) in apps.iter().zip(["VSCodium", "Code"]) {
+            assert_eq!(app.data_targets.len(), 1);
+            assert!(app.data_targets[0].path.ends_with(name));
+        }
+        assert!(apps[2..].iter().all(|a| a.data_targets.is_empty()));
     }
 }

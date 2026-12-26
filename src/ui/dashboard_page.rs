@@ -1143,7 +1143,10 @@ impl DashboardPage {
             interactive && !skip_trash && settings.system_journal_cleanup_enabled;
         let log_retention_days = settings.log_retention_days;
 
-        let progress = Arc::new(CleanProgress::default());
+        let progress = Arc::new(CleanProgress {
+            cancelled: cancellation.clone(),
+            ..Default::default()
+        });
         let progress_window = interactive.then(|| {
             let window = self.root().and_then(|r| r.downcast::<gtk4::Window>().ok());
             CleanProgressWindow::show(
@@ -1173,11 +1176,12 @@ impl DashboardPage {
                     ..CleanOptions::default()
                 };
                 let bulk_result =
-                    Cleaner::with_options_and_cancellation(bulk_options, cancellation)
+                    Cleaner::with_options_and_cancellation(bulk_options, cancellation.clone())
                         .with_progress(progress)
                         .clean(&bulk);
                 clean_result.merge(bulk_result);
             }
+            clean_result.cancelled |= cancellation.load(Ordering::Relaxed);
             let journal_result = if clean_system_journal && !clean_result.cancelled {
                 Some(vacuum_system_journal(log_retention_days))
             } else {

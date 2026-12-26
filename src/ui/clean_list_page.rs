@@ -225,8 +225,15 @@ impl CleanListPage {
         let p = &self.0;
         p.loading.set(p.store.loading(p.kind));
         self.sync_busy();
+        let failed = p.store.failed(p.kind);
         p.loader
-            .set_loading(p.store.items(p.kind).is_none(), p.kind.title());
+            .set_loading(!failed && p.store.items(p.kind).is_none(), p.kind.title());
+        if failed {
+            p.items.borrow_mut().clear();
+            p.snapshot.take();
+            p.scanned.set(false);
+            p.dirty.set(true);
+        }
         if let Some(items) = p.store.items(p.kind) {
             let changed = p
                 .snapshot
@@ -481,7 +488,9 @@ impl CleanListPage {
                 ],
             ));
             p.status.set_visible(summary.count == 0);
-            p.status.set_text(&tr(if summary.count == 0 {
+            p.status.set_text(&tr(if p.store.failed(p.kind) {
+                "Scan could not finish. Try scanning again."
+            } else if summary.count == 0 {
                 if items.is_empty() {
                     "No cleanable items found. Scan again to check for changes."
                 } else {

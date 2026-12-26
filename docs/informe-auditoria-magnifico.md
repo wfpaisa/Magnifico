@@ -2,6 +2,10 @@
 
 **26 de diciembre de 2026** · Informe técnico del proyecto
 
+## Estado de la implementación
+
+La revisión posterior incorporó cambios para F01–F16 y R01–R04. Las secciones de auditoría que siguen describen la situación inicial. La [verificación posterior](#6-verificación-posterior) recoge las pruebas actuales, los cambios de comportamiento y los límites de la validación.
+
 ## Resumen ejecutivo
 
 La prioridad es **evitar que una eliminación alcance datos que cambiaron después del escaneo**. En pruebas con archivos temporales, el analizador eliminó un archivo nuevo dentro de una carpeta seleccionada y otro archivo que se había modificado. También se reprodujeron dos errores de inventario. La última copia de un archivo seguía marcada como duplicada y el analizador seguía contando un archivo eliminado.
@@ -178,3 +182,36 @@ cargo clippy --offline --all-targets -- -D warnings
 ```
 
 Para repetir los casos exploratorios, usar directorios temporales aislados y comparar el inventario inicial, el resultado de la operación y un escaneo posterior. Las pruebas generales por sí solas no cubren los nueve errores reproducidos.
+
+## 6. Verificación posterior
+
+La suite pasó de 260 a **272 pruebas aprobadas**, con 0 fallos en la ejecución en serie y 4 pruebas omitidas. Clippy, el formato y la comprobación de espacios de Git pasaron. Las pruebas usan directorios temporales y salidas simuladas de gestores de paquetes.
+
+| Hallazgos | Cambios y comprobaciones |
+|---|---|
+| F01, F02, F05 y F10 | El motor común valida las rutas del árbol, identidad, longitud lógica y fecha de modificación de los archivos. Comprueba archivos abiertos por otros procesos visibles en Linux. Si un borrado falla a mitad del recorrido, comunica los hijos retirados. Se probaron carpetas con archivos nuevos, archivos editados, archivos abiertos y fallos parciales. |
+| F03, F13, F14 y R02–R03 | Una misma lectura alimenta el inventario de archivos grandes y los candidatos a duplicados. Se conserva la raíz de origen y una copia preferida por grupo. El filtro de duplicados reserva esa copia al seleccionar todo. La vista reutiliza filas y calcula los contadores en una pasada. Se probaron grupos de dos y tres copias y una raíz temporal fuera de la carpeta personal. |
+| F04 y R01 | El analizador conserva un índice de rutas, incluso de archivos pequeños ocultos. Agrupa los descuentos por ancestro fuera del hilo de GTK y descarta resultados obsoletos. Las pruebas comparan los totales con un nuevo escaneo y comprueban que una notificación repetida no descuente dos veces. |
+| F06 | Si el trabajador se cierra sin resultado, se desactiva la carga, se avisa a quienes esperan y se permite reintentar. Se simuló un fallo del trabajador seguido de un escaneo correcto. |
+| F07, F12 y F15 | La interfaz ofrece progreso y cancelación. El borrado seguro renombra antes de sobrescribir. Si se cancela una operación iniciada, termina el archivo actual y detiene el lote antes del siguiente. Un comando externo en ejecución puede tardar en finalizar. Se probaron permisos de solo lectura y cancelación previa. |
+| F08 y R04 | Las escrituras se serializan. Los ajustes de la interfaz se agrupan durante 100 ms y se guardan en segundo plano. Al salir se sincroniza la última versión. Una prueba verifica la configuración en disco después de 40 cambios seguidos. |
+| F09 | Solo se asignan directorios con coincidencia propia y única. Se excluye el directorio compartido de JetBrains. La opción de retirar datos adicionales queda desmarcada inicialmente. Se probaron Code, VSCodium, IntelliJ IDEA y PyCharm. |
+| F11 | Se consulta el RPM propietario de la imagen activa. Sin coincidencia verificable se bloquea el plan. Se probaron formatos de Fedora y openSUSE, incluida una consulta sin propietario. |
+| F16 | Se suman los datos retirados al tamaño del paquete y se incluyen los importes de los comandos completados. Son estimaciones del inventario. El espacio físico recuperado puede diferir. |
+
+### Tiempo de actualización del inventario
+
+La prueba `indexed_update_on_wide_directory` crea 1.500 archivos temporales, limita la vista a 500 hijos, elimina 1.000 archivos y mide solo la actualización del árbol. En siete ejecuciones de desarrollo, la mediana fue de **4,53 ms** y el intervalo fue de **4,37 a 5,74 ms**. La medición inicial de 188 ms utilizó otras rutas sintéticas. Los escenarios no permiten calcular un porcentaje de mejora comparable.
+
+```bash
+cargo test --offline indexed_update_on_wide_directory -- --nocapture
+cargo fmt --check
+git diff --check
+```
+
+### Límites y pruebas pendientes
+
+- La validación de GTK requiere un escritorio. Al intentar ejecutar la prueba de controles bajo Xvfb, el entorno impidió crear el socket de pantalla. Las dos pruebas que leen la carpeta personal real se mantuvieron omitidas.
+- Queda por probar la interacción en un segundo disco físico y la identificación del núcleo en instalaciones reales de Fedora y openSUSE. No se ejecutaron desinstalaciones de paquetes.
+- El índice completo consume memoria proporcional al número de entradas. Conviene medir el uso de memoria y la latencia de la interfaz con árboles grandes en una compilación optimizada.
+- La comprobación del inventario y la operación del sistema de archivos son pasos separados. Los cambios concurrentes posteriores a la validación siguen siendo una limitación, especialmente al mover una carpeta completa a la papelera.

@@ -169,7 +169,7 @@ impl SettingsPage {
         group.add(&row);
         row.connect_selected_notify(move |row| {
             let keep = row.selected() == 1;
-            if let Err(e) = storage.update_settings(|s| s.keep_in_tray = keep) {
+            if let Err(e) = storage.queue_settings(|s| s.keep_in_tray = keep) {
                 tracing::warn!("Could not save tray setting: {e}");
             }
             if let Some(app) = gio::Application::default()
@@ -196,7 +196,7 @@ impl SettingsPage {
         row.add_suffix(&switch);
         row.set_activatable_widget(Some(&switch));
         switch.connect_active_notify(move |sw| {
-            if let Err(e) = storage.update_settings(|s| s.review_deleted_apps = sw.is_active()) {
+            if let Err(e) = storage.queue_settings(|s| s.review_deleted_apps = sw.is_active()) {
                 tracing::warn!("Could not save deleted apps setting: {e}");
             }
         });
@@ -323,7 +323,7 @@ impl SettingsPage {
                 *days = selected.clone();
                 drop(days);
 
-                if let Err(error) = storage_clone.update_settings(|current| {
+                if let Err(error) = storage_clone.queue_settings(|current| {
                     current.set_scheduled_cleanup_days(selected);
                     current.mark_schedule_changed();
                 }) {
@@ -379,7 +379,7 @@ impl SettingsPage {
             let enabled = switch.is_active();
             day_row_clone.set_sensitive(enabled);
             time_row_clone.set_sensitive(enabled);
-            if let Err(error) = storage_clone.update_settings(|current| {
+            if let Err(error) = storage_clone.queue_settings(|current| {
                 current.scheduled_cleanup_enabled = enabled;
                 current.mark_schedule_changed();
             }) {
@@ -392,7 +392,7 @@ impl SettingsPage {
         let storage_clone = storage.clone();
         let schedule_row_clone = schedule_row.clone();
         hour_spin.connect_value_changed(move |spin| {
-            if let Err(error) = storage_clone.update_settings(|current| {
+            if let Err(error) = storage_clone.queue_settings(|current| {
                 current.scheduled_cleanup_hour = spin.value() as u8;
                 current.mark_schedule_changed();
             }) {
@@ -405,7 +405,7 @@ impl SettingsPage {
         let storage_clone = storage.clone();
         let schedule_row_clone = schedule_row.clone();
         minute_spin.connect_value_changed(move |spin| {
-            if let Err(error) = storage_clone.update_settings(|current| {
+            if let Err(error) = storage_clone.queue_settings(|current| {
                 current.scheduled_cleanup_minute = spin.value() as u8;
                 current.mark_schedule_changed();
             }) {
@@ -497,7 +497,7 @@ impl SettingsPage {
                 100,
                 crate::models::AppSettings::MAX_FILES_PER_OPERATION_LIMIT,
             );
-            if let Err(e) = storage_clone.update_settings(|s| {
+            if let Err(e) = storage_clone.queue_settings(|s| {
                 s.max_files_per_operation = value;
             }) {
                 tracing::warn!("Failed to update settings: {}", e);
@@ -529,7 +529,7 @@ impl SettingsPage {
                 1024 * 1024,
                 crate::models::AppSettings::MAX_SIZE_PER_OPERATION_LIMIT,
             );
-            if let Err(e) = storage_clone.update_settings(|s| {
+            if let Err(e) = storage_clone.queue_settings(|s| {
                 s.max_size_per_operation = size_bytes;
             }) {
                 tracing::warn!("Failed to update settings: {}", e);
@@ -568,7 +568,7 @@ impl SettingsPage {
         method_row.connect_selected_notify(move |row| {
             let method = RemovalMethod::from_settings_index(row.selected());
             row.set_subtitle(&Self::removal_method_subtitle(method));
-            if let Err(e) = storage_clone.update_settings(|s| {
+            if let Err(e) = storage_clone.queue_settings(|s| {
                 s.removal_method = method;
             }) {
                 tracing::warn!("Failed to update settings: {}", e);
@@ -585,7 +585,7 @@ impl SettingsPage {
         browser_switch.set_valign(gtk4::Align::Center);
         let storage_clone = storage.clone();
         browser_switch.connect_active_notify(move |sw| {
-            if let Err(e) = storage_clone.update_settings(|s| {
+            if let Err(e) = storage_clone.queue_settings(|s| {
                 s.secure_browser_data = sw.is_active();
             }) {
                 tracing::warn!("Failed to update settings: {}", e);
@@ -672,7 +672,7 @@ impl SettingsPage {
         let journal_available = crate::services::system_journal_available();
         let system_journal_enabled = journal_available && settings.system_journal_cleanup_enabled;
         if settings.system_journal_cleanup_enabled && !journal_available {
-            if let Err(error) = storage.update_settings(|current| {
+            if let Err(error) = storage.queue_settings(|current| {
                 current.system_journal_cleanup_enabled = false;
             }) {
                 tracing::warn!("Failed to disable unavailable system journal cleanup: {error}");
@@ -714,7 +714,7 @@ impl SettingsPage {
         let retention_row_clone = retention_row.clone();
         application_switch.connect_active_notify(move |switch| {
             let enabled = switch.is_active();
-            if let Err(error) = storage_clone.update_settings(|current| {
+            if let Err(error) = storage_clone.queue_settings(|current| {
                 current.application_log_cleanup_enabled = enabled;
             }) {
                 tracing::warn!("Failed to update application log cleanup setting: {error}");
@@ -727,7 +727,7 @@ impl SettingsPage {
         let retention_row_clone = retention_row.clone();
         journal_switch.connect_active_notify(move |switch| {
             let enabled = switch.is_active();
-            if let Err(error) = storage_clone.update_settings(|current| {
+            if let Err(error) = storage_clone.queue_settings(|current| {
                 current.system_journal_cleanup_enabled = enabled;
             }) {
                 tracing::warn!("Failed to update system journal cleanup setting: {error}");
@@ -737,7 +737,7 @@ impl SettingsPage {
 
         let storage_clone = storage;
         retention_spin.connect_value_changed(move |spin| {
-            if let Err(error) = storage_clone.update_settings(|current| {
+            if let Err(error) = storage_clone.queue_settings(|current| {
                 current.log_retention_days = (spin.value() as u32).clamp(1, 3650);
             }) {
                 tracing::warn!("Failed to update log retention setting: {error}");
@@ -797,7 +797,7 @@ impl SettingsPage {
             }
 
             let language = AppLanguage::from_settings_index(row.selected());
-            if let Err(error) = storage_clone.update_settings(|settings| {
+            if let Err(error) = storage_clone.queue_settings(|settings| {
                 settings.language = language;
             }) {
                 tracing::warn!("Failed to update application language: {error}");
@@ -884,7 +884,7 @@ impl SettingsPage {
                     _ => ColorScheme::System,
                 };
                 theme::apply_color_scheme(&adw::StyleManager::default(), scheme);
-                if let Err(e) = storage.update_settings(|s| s.color_scheme = scheme) {
+                if let Err(e) = storage.queue_settings(|s| s.color_scheme = scheme) {
                     tracing::warn!("Could not save theme: {e}");
                 }
             });
@@ -921,7 +921,7 @@ impl SettingsPage {
                 if let Some(window) = switch.root() {
                     theme::apply_blur(&window, enabled);
                 }
-                if let Err(e) = storage_clone.update_settings(|s| s.window_blur = enabled) {
+                if let Err(e) = storage_clone.queue_settings(|s| s.window_blur = enabled) {
                     tracing::warn!("Failed to update settings: {}", e);
                 }
             });

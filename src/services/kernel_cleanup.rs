@@ -351,11 +351,34 @@ pub fn build_plan(keep: u32) -> Result<KernelPlan, String> {
                     out.push_str(&String::from_utf8_lossy(&query.stdout));
                 }
             }
-            parse_rpm_kernels(&out, &running)
+            // uname identifica la imagen arrancada, no necesariamente la versión RPM.
+            if running.is_empty() {
+                return Err("Cannot identify the running kernel".into());
+            }
+            let owner = run_query(
+                "rpm",
+                &[
+                    "-qf",
+                    &format!("/boot/vmlinuz-{running}"),
+                    "--qf",
+                    "%{VERSION}-%{RELEASE}.%{ARCH}\n",
+                ],
+            )?;
+            let version = String::from_utf8_lossy(&owner.stdout);
+            verified_rpm_kernels(&out, owner.status.success().then_some(version.trim()))?
         }
     };
 
     Ok(plan_removal(manager, kernels, keep))
+}
+
+/// Ante una consulta ambigua o fallida no se propone retirar ningún paquete.
+fn verified_rpm_kernels(output: &str, owner: Option<&str>) -> Result<Vec<InstalledKernel>, String> {
+    let kernels = parse_rpm_kernels(output, owner.unwrap_or_default());
+    if !kernels.iter().any(|k| k.running) {
+        return Err("Cannot identify the RPM owning the running kernel".into());
+    }
+    Ok(kernels)
 }
 
 /// Ejecuta la consulta del gestor de paquetes y valida su resultado para obtener el inventario
@@ -592,5 +615,25 @@ linux-headers-6.1.0-18-common\tinstall ok installed
         let args = removal_command(&plan).expect("something to remove");
         assert_eq!(&args[..3], &["apt-get", "-y", "purge"]);
         assert!(!args.iter().any(|a| a.contains("autoremove")));
+    }
+
+    #[test]
+    fn suse_running_package_is_retained_even_when_oldest() {
+        let owner = "6.4.0-150600.23.7.3.x86_64";
+        let input = format!(
+            "kernel-default {owner}\nkernel-default 6.5.0-1.x86_64\nkernel-default 6.6.0-1.x86_64"
+        );
+        assert!(verified_rpm_kernels(&input, None).is_err());
+        assert!(verified_rpm_kernels(&input, Some("6.4.0-150600.23.7-default")).is_err());
+        let plan = plan_removal(
+            KernelManager::Zypper,
+            verified_rpm_kernels(&input, Some(owner)).unwrap(),
+            2,
+        );
+        assert!(plan.removable.is_empty());
+        assert!(plan
+            .retained
+            .iter()
+            .any(|k| k.running && k.version == owner));
     }
 }

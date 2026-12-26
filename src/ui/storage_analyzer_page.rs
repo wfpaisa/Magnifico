@@ -100,6 +100,9 @@ mod imp {
     #[derive(Default)]
     pub struct StorageAnalyzerPage {
         pub analysis: RefCell<Option<StorageAnalysis>>,
+        pub applying: Cell<bool>,
+        pub pending_paths: RefCell<std::collections::HashSet<PathBuf>>,
+        pub revision: Cell<u64>,
         pub scan_root: RefCell<Option<PathBuf>>,
         pub current_path: RefCell<Option<PathBuf>>,
         pub selected: RefCell<BTreeMap<PathBuf, StorageNode>>,
@@ -342,6 +345,10 @@ impl StorageAnalyzerPage {
         if let Some(chips) = self.imp().chips_box.borrow().clone() {
             self.fill_location_chips(&chips);
         }
+        self.imp()
+            .revision
+            .set(self.imp().revision.get().wrapping_add(1));
+        self.imp().pending_paths.borrow_mut().clear();
         self.imp().analysis.replace(None);
         self.imp().scan_root.replace(None);
         self.imp().current_path.replace(None);
@@ -647,6 +654,10 @@ impl StorageAnalyzerPage {
                 let root = analysis.root.path.clone();
                 self.imp().scan_root.replace(Some(root.clone()));
                 self.imp().current_path.replace(Some(root));
+                self.imp()
+                    .revision
+                    .set(self.imp().revision.get().wrapping_add(1));
+                self.imp().pending_paths.borrow_mut().clear();
                 self.imp().analysis.replace(Some(analysis));
                 self.imp().selected.borrow_mut().clear();
                 if let Some(stack) = self.imp().state_stack.borrow().as_ref() {
@@ -1246,6 +1257,7 @@ impl StorageAnalyzerPage {
                 safe: false,
             })
             .collect();
+        let revision = self.imp().revision.get();
         let page = self.downgrade();
         let method = super::review_widgets::removal_method(self);
         let trash = method == crate::models::RemovalMethod::Trash;
@@ -1266,6 +1278,9 @@ impl StorageAnalyzerPage {
             move |picked| {
                 if let Some(picked) = picked {
                     if let Some(page) = page.upgrade() {
+                        if page.imp().revision.get() != revision || page.imp().applying.get() {
+                            return;
+                        }
                         page.start_trash_operation(
                             super::removal_dialog::pick(selected, &picked),
                             method,
@@ -1298,7 +1313,17 @@ impl StorageAnalyzerPage {
         if let Some(button) = self.imp().scan_button.borrow().as_ref() {
             button.set_sensitive(false);
         }
-        let targets: Vec<TrashTarget> = selected.iter().map(TrashTarget::from).collect();
+        let inventory = self
+            .imp()
+            .analysis
+            .borrow()
+            .as_ref()
+            .map(|a| a.inventory.clone())
+            .unwrap_or_default();
+        let targets: Vec<TrashTarget> = selected
+            .iter()
+            .map(|n| TrashTarget::from_scan(n, inventory.clone()))
+            .collect();
         let (sender, receiver) = async_channel::bounded(1);
         let progress = std::sync::Arc::new(crate::services::CleanProgress::default());
         let parent = self.root().and_downcast::<gtk4::Window>();
@@ -1375,28 +1400,68 @@ impl StorageAnalyzerPage {
     /// Descuenta las eliminaciones confirmadas para actualizar el estado sin repetir el
     /// análisis.
     pub fn apply_removed(&self, update: &crate::services::removal_update::RemovalUpdate) {
-        {
-            let mut analysis = self.imp().analysis.borrow_mut();
-            if let Some(analysis) = analysis.as_mut() {
-                if !analysis.apply_removed(update) {
-                    return;
-                }
-                let mut current = self.imp().current_path.borrow_mut();
-                if let Some(path) = current.as_ref() {
-                    *current = path
-                        .ancestors()
-                        .find(|p| analysis.root.find(p).is_some())
-                        .map(Path::to_path_buf);
-                }
-            } else {
-                return;
-            }
+        let Some(root) = self.imp().scan_root.borrow().clone() else {
+            return;
+        };
+        self.imp().pending_paths.borrow_mut().extend(
+            update
+                .paths
+                .iter()
+                .filter(|p| p.starts_with(&root) || root.starts_with(p))
+                .cloned(),
+        );
+        if self.imp().pending_paths.borrow().is_empty() || self.imp().applying.replace(true) {
+            return;
         }
-        self.imp()
-            .selected
-            .borrow_mut()
-            .retain(|path, _| !update.removes(path));
-        self.refresh_results();
+        let page = self.clone();
+        glib::spawn_future_local(async move {
+            // Un solo trabajador posee el árbol. Las retiradas solapadas se acumulan
+            // y un cambio de análisis invalida cualquier resultado anterior.
+            while !page.imp().pending_paths.borrow().is_empty() {
+                let Some(mut analysis) = page.imp().analysis.take() else {
+                    break;
+                };
+                let revision = page.imp().revision.get();
+                let update = crate::services::removal_update::RemovalUpdate {
+                    paths: page.imp().pending_paths.take(),
+                    ..Default::default()
+                };
+                let (tx, rx) = async_channel::bounded(1);
+                crate::runtime().spawn_blocking(move || {
+                    let changed = analysis.apply_removed(&update);
+                    let _ = tx.send_blocking((analysis, changed));
+                });
+                let Ok((analysis, changed)) = rx.recv().await else {
+                    break;
+                };
+                if revision != page.imp().revision.get() {
+                    continue;
+                }
+                if changed {
+                    page.imp().revision.set(revision.wrapping_add(1));
+                    let mut current = page.imp().current_path.borrow_mut();
+                    if let Some(path) = current.as_ref() {
+                        *current = path
+                            .ancestors()
+                            .find(|p| analysis.root.find(p).is_some())
+                            .map(Path::to_path_buf);
+                    }
+                    page.imp().selected.borrow_mut().retain(|path, node| {
+                        if let Some(new) = analysis.root.find(path) {
+                            *node = new.clone();
+                            true
+                        } else {
+                            false
+                        }
+                    });
+                }
+                page.imp().analysis.replace(Some(analysis));
+                if changed {
+                    page.refresh_results();
+                }
+            }
+            page.imp().applying.set(false);
+        });
     }
 
     /// Comprueba el controlador de limpieza para impedir que una operación de papelera se

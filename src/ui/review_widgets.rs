@@ -182,6 +182,14 @@ pub async fn retry_without_trash(
         return;
     }
     let pending = std::mem::take(&mut result.no_space);
+    let progress = std::sync::Arc::new(crate::services::CleanProgress::default());
+    let parent = widget.root().and_downcast::<gtk4::Window>();
+    let screen = super::clean_progress::CleanProgressWindow::show(
+        parent.as_ref(),
+        bytes,
+        pending.len(),
+        progress.clone(),
+    );
     let (tx, rx) = async_channel::bounded(1);
     std::thread::spawn(move || {
         let mut retried = crate::services::TrashResult::default();
@@ -190,7 +198,7 @@ pub async fn retry_without_trash(
                 &root,
                 std::slice::from_ref(&target),
                 crate::models::RemovalMethod::Permanent,
-                None,
+                Some(&progress),
             ));
         }
         let _ = tx.send_blocking(retried);
@@ -198,4 +206,5 @@ pub async fn retry_without_trash(
     if let Ok(retried) = rx.recv().await {
         result.merge(retried);
     }
+    screen.close();
 }

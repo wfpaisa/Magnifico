@@ -89,5 +89,11 @@ fn main() -> glib::ExitCode {
 
     let app = MagnificoApplication::new();
     app.set_start_hidden(start_hidden);
-    app.run_with_args(&args)
+    let code = app.run_with_args(&args);
+    if let Some(storage) = app.storage() {
+        if let Err(e) = storage.flush_settings() {
+            tracing::error!("Failed to save settings: {e}");
+        }
+    }
+    code
 }

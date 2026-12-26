@@ -576,7 +576,7 @@ impl UninstallerPage {
                     .map(|a| a.data_bytes)
                     .chain(leftovers.iter().map(|_| 0))
                     .collect(),
-                active: true,
+                active: false,
             }
         });
         let p = self.clone();
@@ -625,6 +625,14 @@ impl UninstallerPage {
                     let mut pending = crate::services::TrashResult::default();
                     let mut failed = false;
                     for app in apps {
+                        if progress
+                            .cancelled
+                            .load(std::sync::atomic::Ordering::Relaxed)
+                        {
+                            lines.push(tr("Cleaning cancelled."));
+                            failed = true;
+                            break;
+                        }
                         lines.push(
                             match app_uninstall::uninstall_with_progress(
                                 &home,
@@ -650,7 +658,11 @@ impl UninstallerPage {
                             },
                         );
                     }
-                    if !leftovers.is_empty() {
+                    if !leftovers.is_empty()
+                        && !progress
+                            .cancelled
+                            .load(std::sync::atomic::Ordering::Relaxed)
+                    {
                         let mut result = app_leftovers::trash_with_progress(
                             &home,
                             &leftovers,

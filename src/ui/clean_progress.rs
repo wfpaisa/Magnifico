@@ -30,15 +30,9 @@ impl CleanProgressWindow {
         total_files: usize,
         progress: Arc<CleanProgress>,
     ) -> Self {
-        // En la ventana principal no hay pantalla de progreso: la página se queda
-        // donde está y el mapa anima el resultado.
-        if let Some(main) = parent.and_then(|p| p.downcast_ref::<super::MainWindow>()) {
+        let main = parent.and_then(|p| p.downcast_ref::<super::MainWindow>());
+        if let Some(main) = main {
             main.begin_cleaning();
-            return Self {
-                window: None,
-                parent: Some(main.downgrade()),
-                timer: None,
-            };
         }
         let content = gtk4::Box::new(gtk4::Orientation::Vertical, 10);
         content.set_valign(gtk4::Align::Center);
@@ -68,19 +62,33 @@ impl CleanProgressWindow {
         content.append(&of_total);
         content.append(&bar);
         content.append(&status);
+        let stop = gtk4::Button::with_label(&tr("Cancel"));
+        let cancel = progress.cancelled.clone();
+        let message = status.clone();
+        stop.connect_clicked(move |button| {
+            cancel.store(true, Ordering::Relaxed);
+            button.set_sensitive(false);
+            message.set_text(&tr("Cancelling…"));
+        });
+        content.append(&stop);
         let window = adw::Window::builder()
             .modal(true)
             .deletable(false)
-            .default_width(900)
-            .default_height(650)
+            .default_width(420)
+            .default_height(270)
             .build();
         window.set_transient_for(parent);
         dialogs::prepare_window(&window);
         window.set_content(Some(&content));
-        window.present();
-        let window = Some(window);
+        // Evita parpadeos si la limpieza termina antes del primer refresco.
+        let dialog = window.clone();
+        let mut shown = false;
 
         let timer = glib::timeout_add_local(Duration::from_millis(100), move || {
+            if !shown {
+                dialog.present();
+                shown = true;
+            }
             let bytes = progress.bytes_done.load(Ordering::Relaxed);
             let files = progress.files_done.load(Ordering::Relaxed);
             big.set_text(&format_size(bytes.min(total_bytes)));
@@ -96,8 +104,8 @@ impl CleanProgressWindow {
         });
 
         Self {
-            window,
-            parent: None,
+            window: Some(window),
+            parent: main.map(|m| m.downgrade()),
             timer: Some(timer),
         }
     }
@@ -108,7 +116,7 @@ impl CleanProgressWindow {
             timer.remove();
         }
         if let Some(window) = self.window {
-            window.close();
+            window.destroy();
         }
         if let Some(parent) = self.parent.and_then(|p| p.upgrade()) {
             parent.finish_cleaning();

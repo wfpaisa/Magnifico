@@ -53,6 +53,7 @@ struct Inner {
     chips: gtk4::Box,
     list: gtk4::Box,
     select: gtk4::CheckButton,
+    rows: RefCell<std::collections::HashMap<PathBuf, (gtk4::Button, gtk4::CheckButton)>>,
     files: RefCell<Vec<FoundFile>>,
     duplicates: RefCell<HashSet<PathBuf>>,
     snapshot: RefCell<Option<Arc<LargeInventory>>>,
@@ -127,6 +128,7 @@ impl LargeFilesPage {
             chips,
             list,
             select,
+            rows: Default::default(),
             files: RefCell::default(),
             duplicates: RefCell::default(),
             snapshot: RefCell::default(),
@@ -179,8 +181,9 @@ impl LargeFilesPage {
             if p.0.syncing.get() {
                 return;
             }
+            let keep = p.keep_copies();
             for file in p.visible(None) {
-                if check.is_active() {
+                if check.is_active() && !keep.contains(&file.path) {
                     p.0.selected.borrow_mut().insert(file.path);
                 } else {
                     p.0.selected.borrow_mut().remove(&file.path);
@@ -243,6 +246,7 @@ impl LargeFilesPage {
                 .is_none_or(|old| !Arc::ptr_eq(old, &snapshot));
             if changed {
                 self.0.dirty.set(true);
+                self.0.rows.borrow_mut().clear();
                 *self.0.files.borrow_mut() = snapshot.files.clone();
                 *self.0.duplicates.borrow_mut() = snapshot.duplicates.clone();
                 *self.0.snapshot.borrow_mut() = Some(snapshot);
@@ -255,7 +259,19 @@ impl LargeFilesPage {
             self.update();
         }
     }
-    /// Filtra los elementos que corresponden a la búsqueda y a las opciones de la vista.
+    /// Solo el filtro de duplicados reserva una copia por grupo.
+    fn keep_copies(&self) -> HashSet<PathBuf> {
+        if self.0.filter.get() != 1 {
+            return HashSet::new();
+        }
+        self.0
+            .snapshot
+            .borrow()
+            .as_ref()
+            .map(|s| s.keep_copies())
+            .unwrap_or_default()
+    }
+
     fn visible(&self, kind: Option<usize>) -> Vec<FoundFile> {
         let query = self.0.search.text().to_lowercase();
         let days = AGES[self.0.age.selected() as usize];
@@ -295,6 +311,12 @@ impl LargeFilesPage {
         while let Some(c) = self.0.chips.first_child() {
             self.0.chips.remove(&c);
         }
+        let mut counts = [0usize; TYPES.len()];
+        for file in self.visible(Some(0)) {
+            counts[0] += 1;
+            counts[1] += usize::from(self.0.duplicates.borrow().contains(&file.path));
+            counts[category(&file)] += 1;
+        }
         let mut first = None;
         for (i, title) in TYPES.iter().enumerate() {
             let chip = widgets::filter_chip(
@@ -310,7 +332,7 @@ impl LargeFilesPage {
                     "pc-applications-science-symbolic",
                 ][i],
                 title,
-                self.visible(Some(i)).len(),
+                counts[i],
                 i == self.0.filter.get(),
             );
             if let Some(first) = &first {
@@ -365,6 +387,13 @@ impl LargeFilesPage {
                 let page = Self(inner);
                 if page.0.generation.get() != generation {
                     return;
+                }
+                if let Some((row, check)) = page.0.rows.borrow().get(&file.path) {
+                    page.0.syncing.set(true);
+                    check.set_active(page.0.selected.borrow().contains(&file.path));
+                    page.0.syncing.set(false);
+                    page.0.list.append(row);
+                    continue;
                 }
                 let check = gtk4::CheckButton::new();
                 check.set_active(page.0.selected.borrow().contains(&file.path));
@@ -430,11 +459,18 @@ impl LargeFilesPage {
                 row.button
                     .connect_clicked(move |_| c.set_active(!c.is_active()));
                 let weak = Rc::downgrade(&page.0);
+                page.0
+                    .rows
+                    .borrow_mut()
+                    .insert(file.path.clone(), (row.button.clone(), check.clone()));
                 let path = file.path;
                 check.connect_toggled(move |c| {
                     let Some(inner) = weak.upgrade() else {
                         return;
                     };
+                    if inner.syncing.get() {
+                        return;
+                    }
                     let p = Self(inner);
                     if c.is_active() {
                         p.0.selected.borrow_mut().insert(path.clone());
@@ -476,9 +512,13 @@ impl LargeFilesPage {
         p.delete.set_sensitive(!busy && count > 0);
         p.select.set_sensitive(!busy && !visible.is_empty());
         p.syncing.set(true);
-        p.select.set_active(count > 0 && count == visible.len());
-        p.select
-            .set_inconsistent(count > 0 && count < visible.len());
+        let keep = self.keep_copies();
+        let all = count > 0
+            && visible
+                .iter()
+                .all(|f| keep.contains(&f.path) || p.selected.borrow().contains(&f.path));
+        p.select.set_active(all);
+        p.select.set_inconsistent(count > 0 && !all);
         p.syncing.set(false);
         if busy {
             p.subtitle.set_text(&tr("Scanning…"));
@@ -536,7 +576,7 @@ impl LargeFilesPage {
                     return;
                 }
                 p.update();
-                let targets: Vec<_> = files.iter().map(FoundFile::trash_target).collect();
+
                 let progress = Arc::new(services::CleanProgress::default());
                 let parent = p.0.widget.root().and_downcast::<gtk4::Window>();
                 let screen = super::clean_progress::CleanProgressWindow::show(
@@ -547,12 +587,22 @@ impl LargeFilesPage {
                 );
                 let (tx, rx) = async_channel::bounded(1);
                 std::thread::spawn(move || {
-                    let result = services::remove_with_progress(
-                        &dirs::home_dir().unwrap_or_default(),
-                        &targets,
-                        method,
-                        Some(&progress),
-                    );
+                    let mut by_root = std::collections::HashMap::<PathBuf, Vec<_>>::new();
+                    for file in files {
+                        by_root
+                            .entry(file.root.clone())
+                            .or_default()
+                            .push(file.trash_target());
+                    }
+                    let mut result = services::TrashResult::default();
+                    for (root, targets) in by_root {
+                        result.merge(services::remove_with_progress(
+                            &root,
+                            &targets,
+                            method,
+                            Some(&progress),
+                        ));
+                    }
                     let _ = tx.send_blocking(result);
                 });
                 let p = p.clone();

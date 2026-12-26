@@ -30,20 +30,27 @@ pub enum SecureOutcome {
 }
 
 /// Comprueba que el inode abierto coincide con los metadatos revisados, sobrescribe con datos
-/// aleatorios, trunca, renombra y desvincula; cancelar acorta la sobrescritura, pero completa
+/// aleatorios, trunca y desvincula. Cancelar detiene el lote antes del siguiente archivo y completa
 /// la retirada para no conservar datos inutilizables.
 pub fn secure_delete_file(
     path: &Path,
     expected: &fs::Metadata,
     cancelled: &AtomicBool,
 ) -> io::Result<SecureOutcome> {
+    if cancelled.load(Ordering::Relaxed) {
+        return Err(io::Error::new(ErrorKind::Interrupted, "Cancelled"));
+    }
     let mut file = OpenOptions::new()
         .write(true)
         .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC | libc::O_NONBLOCK)
         .open(path)?;
 
     let opened = file.metadata()?;
-    if opened.dev() != expected.dev() || opened.ino() != expected.ino() {
+    if opened.dev() != expected.dev()
+        || opened.ino() != expected.ino()
+        || opened.len() != expected.len()
+        || opened.modified().ok() != expected.modified().ok()
+    {
         return Err(io::Error::other("file changed after the safety check"));
     }
     if !opened.file_type().is_file() {
@@ -58,30 +65,34 @@ pub fn secure_delete_file(
         return Ok(SecureOutcome::UnlinkedOnlyHardLinked);
     }
 
-    overwrite_with_random(&mut file, opened.len(), cancelled)?;
-    file.sync_all()?;
-    file.set_len(0)?;
-    file.sync_all()?;
-    drop(file);
-
-    // Retira también el nombre original de la entrada de directorio.
+    // El cambio de nombre prueba los permisos antes de alterar el contenido.
+    // Una vez iniciado el archivo, se termina la pasada incluso si se cancela el lote.
     let renamed = rename_to_random_name(path, opened.ino())?;
-    sync_parent(&renamed);
-    fs::remove_file(&renamed)?;
-    sync_parent(&renamed);
-
+    let finish = || -> io::Result<()> {
+        overwrite_with_random(&mut file, opened.len())?;
+        file.sync_all()?;
+        file.set_len(0)?;
+        file.sync_all()?;
+        drop(file);
+        fs::remove_file(&renamed)?;
+        sync_parent(&renamed);
+        Ok(())
+    };
+    finish().map_err(|e| {
+        io::Error::other(format!(
+            "Content may be lost after secure deletion failed at {}: {e}",
+            renamed.display()
+        ))
+    })?;
     Ok(SecureOutcome::Overwritten)
 }
 
 /// Reemplaza el contenido por bytes aleatorios para ejecutar la fase de sobrescritura del
 /// borrado seguro.
-fn overwrite_with_random(file: &mut File, len: u64, cancelled: &AtomicBool) -> io::Result<()> {
+fn overwrite_with_random(file: &mut File, len: u64) -> io::Result<()> {
     let mut buffer = vec![0u8; CHUNK];
     let mut remaining = len;
     while remaining > 0 {
-        if cancelled.load(Ordering::Relaxed) {
-            break;
-        }
         let n = remaining.min(CHUNK as u64) as usize;
         fill_random(&mut buffer[..n])?;
         file.write_all(&buffer[..n])?;
@@ -141,7 +152,16 @@ fn rename_to_random_name(path: &Path, ino: u64) -> io::Result<PathBuf> {
             let moved = fs::symlink_metadata(&target)?;
             if moved.ino() != ino {
                 // Alguien intercambió la entrada entre nuestras comprobaciones; la devolvemos.
-                let _ = fs::rename(&target, path);
+                // No se debe reemplazar una entrada nueva en la ruta original.
+                unsafe {
+                    libc::renameat2(
+                        libc::AT_FDCWD,
+                        to.as_ptr(),
+                        libc::AT_FDCWD,
+                        from.as_ptr(),
+                        libc::RENAME_NOREPLACE,
+                    );
+                }
                 return Err(io::Error::other("file changed during secure deletion"));
             }
             return Ok(target);
@@ -149,13 +169,13 @@ fn rename_to_random_name(path: &Path, ino: u64) -> io::Result<PathBuf> {
         let error = io::Error::last_os_error();
         match error.raw_os_error() {
             Some(libc::EEXIST) => continue,
-            // Sistemas de archivos sin RENAME_NOREPLACE: se borra bajo el
-            // nombre original en lugar de fallar toda la limpieza.
-            Some(libc::EINVAL) | Some(libc::ENOSYS) => return Ok(path.to_path_buf()),
             _ => return Err(error),
         }
     }
-    Ok(path.to_path_buf())
+    Err(io::Error::new(
+        ErrorKind::AlreadyExists,
+        "No unique temporary name",
+    ))
 }
 
 /// Sincroniza el directorio padre para persistir los cambios de nombre o desvinculación.
@@ -276,7 +296,7 @@ mod tests {
         let secret = vec![0xAAu8; CHUNK + 4096];
         fs::write(&path, &secret).unwrap();
         let mut file = OpenOptions::new().write(true).open(&path).unwrap();
-        overwrite_with_random(&mut file, secret.len() as u64, &AtomicBool::new(false)).unwrap();
+        overwrite_with_random(&mut file, secret.len() as u64).unwrap();
         drop(file);
         let data = fs::read(&path).unwrap();
         assert_eq!(data.len(), secret.len());
@@ -336,13 +356,13 @@ mod tests {
     /// Verifica que la cancelación no deja el archivo a medio retirar tras comenzar su borrado
     /// seguro.
     #[test]
-    fn cancellation_still_removes_the_file() {
+    fn cancellation_before_start_preserves_the_file() {
         let dir = TempDir::new().unwrap();
         let path = dir.path().join("big");
         fs::write(&path, vec![1u8; 3 * CHUNK]).unwrap();
         let meta = fs::symlink_metadata(&path).unwrap();
-        secure_delete_file(&path, &meta, &AtomicBool::new(true)).unwrap();
-        assert!(!path.exists());
+        assert!(secure_delete_file(&path, &meta, &AtomicBool::new(true)).is_err());
+        assert_eq!(fs::read(&path).unwrap(), vec![1u8; 3 * CHUNK]);
     }
 
     /// Verifica que la consulta de características del almacenamiento tolera entornos sin
@@ -351,5 +371,22 @@ mod tests {
     fn storage_facts_does_not_panic() {
         let _ = storage_facts(Path::new("/"));
         let _ = storage_facts(Path::new("/nonexistent/path"));
+    }
+
+    #[test]
+    fn rename_failure_leaves_content_intact() {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("data");
+        fs::write(&path, b"untouched").unwrap();
+        let meta = fs::metadata(&path).unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        if unsafe { libc::getuid() } == 0 {
+            return;
+        }
+        fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o500)).unwrap();
+        let r = secure_delete_file(&path, &meta, &AtomicBool::new(false));
+        fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o700)).unwrap();
+        assert!(r.is_err());
+        assert_eq!(fs::read(path).unwrap(), b"untouched");
     }
 }

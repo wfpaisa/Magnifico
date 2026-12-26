@@ -796,6 +796,7 @@ fn inspect(path: &Path, cancel: &AtomicBool, budget: &AtomicUsize) -> Option<Loc
     }
     let mut location = Location {
         target: TrashTarget {
+            inventory: Default::default(),
             path: path.into(),
             kind: StorageNodeKind::Directory,
             size: 0,
@@ -835,6 +836,10 @@ fn inspect(path: &Path, cancel: &AtomicBool, budget: &AtomicUsize) -> Option<Loc
             walker.skip_current_dir();
             continue;
         }
+        std::sync::Arc::make_mut(&mut location.target.inventory).insert(
+            entry.path().to_owned(),
+            super::storage_analyzer::Stamp::new(&meta),
+        );
         if let Ok(modified) = meta.modified() {
             location.modified = Some(location.modified.map_or(modified, |old| old.max(modified)));
         }
@@ -869,8 +874,9 @@ pub fn trash_with_progress(
     progress: Option<&super::CleanProgress>,
 ) -> TrashResult {
     let mut result = TrashResult::default();
-    let cancel = AtomicBool::new(false);
-    let index = InstalledIndex::load(home, &cancel);
+    let idle = AtomicBool::new(false);
+    let cancel = progress.map_or(&idle, |p| p.cancelled.as_ref());
+    let index = InstalledIndex::load(home, cancel);
     let busy = busy_paths();
     for app in apps {
         if app.locations.is_empty() {
@@ -894,7 +900,7 @@ pub fn trash_with_progress(
             }
             // Vuelve a inspeccionar para detectar montajes nuevos y contenidos ilegibles
             // antes de mover un árbol.
-            if inspect(path, &cancel, &AtomicUsize::new(0)).is_none_or(|l| !l.complete) {
+            if inspect(path, cancel, &AtomicUsize::new(0)).is_none_or(|l| !l.complete) {
                 result.failed.push((
                     path.clone(),
                     crate::i18n::tr("The folder could not be fully checked"),
@@ -1017,6 +1023,7 @@ mod tests {
                 home,
                 vec![Location {
                     target: TrashTarget {
+                        inventory: Default::default(),
                         path,
                         kind: StorageNodeKind::Directory,
                         size: 4096,
