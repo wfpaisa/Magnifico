@@ -289,7 +289,7 @@ impl Flock {
             via,
             to,
             delay: self.now,
-            duration: rng.range(0.85, 1.25),
+            duration: rng.range(0.38, 0.58),
             size: rng.range(2.5, 6.0),
             spin: rng.range(-6.0, 6.0),
             rgb: mix(rgb, (1.0, 1.0, 1.0), rng.range(0.0, 0.35)),
@@ -369,9 +369,11 @@ impl Particles {
                 flock.particles.clear();
                 flock.started = None;
                 flock.now = 0.0;
-                flock.owed = 0.0;
                 flock.first_landing = f64::MAX;
             }
+            // Emite al iniciar para que incluso las limpiezas breves tengan respuesta.
+            flock.owed = 3.0;
+            flock.step(0.0);
         }
         if self.tick.borrow().is_some() {
             return;

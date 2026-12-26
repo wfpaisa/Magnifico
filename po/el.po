@@ -3461,3 +3461,6 @@ msgstr "Η εξουσιοδότηση ακυρώθηκε ή απορρίφθηκ
 
 msgid "Uninstall Failed"
 msgstr "Η απεγκατάσταση απέτυχε"
+
+msgid "Some files will bypass the Trash and cannot be restored."
+msgstr "Ορισμένα αρχεία θα διαγραφούν χωρίς να μετακινηθούν στον κάδο απορριμμάτων και δεν θα μπορούν να ανακτηθούν."

@@ -638,15 +638,8 @@ impl OverviewPage {
             self.render(&data, previous.as_ref(), (was_waiting, waiting), sweep);
             let sizes: [u64; 6] = data.sizes[..6].try_into().unwrap();
             let trash = data.trash;
-            if sweep {
-                // Las cifras de la barra lateral cambian cuando las celdas han aterrizado.
-                let on_sizes = self.on_sizes.clone();
-                glib::timeout_add_local_once(std::time::Duration::from_millis(1700), move || {
-                    on_sizes(sizes, trash)
-                });
-            } else {
-                (self.on_sizes)(sizes, trash);
-            }
+            // Publica la última lectura sin dejar actualizaciones antiguas en cola.
+            (self.on_sizes)(sizes, trash);
             *self.rendered.borrow_mut() = Some(data.clone());
         }
         self.subtitle.set_text(
@@ -1037,7 +1030,7 @@ impl OverviewPage {
     ) {
         let animated = libadwaita::is_animations_enabled(&self.body);
         // Las cifras cuentan hacia su nuevo valor mientras las celdas se van volando.
-        let (delay, span) = if sweep { (0.6, 1.1) } else { (0.0, 0.5) };
+        let span = if sweep { 0.42 } else { 0.28 };
         let tween_from =
             |old: Option<u64>, new: u64| if animated { old.unwrap_or(new) } else { new };
 
@@ -1049,7 +1042,7 @@ impl OverviewPage {
             &used,
             tween_from(prev.map(|p| p.used), data.used),
             data.used,
-            (delay, span),
+            span,
             |bytes| tr_args("{size} used", &[("{size}", &size(bytes))]),
         );
         summary.append(&used);
@@ -1069,7 +1062,7 @@ impl OverviewPage {
             &free,
             tween_from(prev.map(|p| p.free), data.free),
             data.free,
-            (delay, span),
+            span,
             |bytes| tr_args("{size} free", &[("{size}", &size(bytes))]),
         );
         summary.append(&free);
@@ -1272,7 +1265,7 @@ impl OverviewPage {
                 } else {
                     tween_from(prev.map(|p| p.sizes[i]), data.sizes[i])
                 };
-                tween(&value, from, data.sizes[i], (delay, span), size);
+                tween(&value, from, data.sizes[i], span, size);
                 top.append(&value);
                 column.append(&top);
             }
@@ -1324,7 +1317,10 @@ impl OverviewPage {
 
         // Nada en la papelera, nada que advertir.
         if data.trash > 0 {
-            let foot = gtk4::Label::new(Some(&tr_args("{size} of the used space is already in the Trash. Empty it in Files to free the space.", &[("{size}", &size(data.trash))])));
+            let foot = gtk4::Label::new(Some(&tr_args(
+                "{size} of the used space is already in the Trash. Empty it in Files to free the space.",
+                &[("{size}", &size(data.trash))],
+            )));
             foot.set_xalign(0.0);
             foot.set_wrap(true);
             foot.add_css_class("pc-tertiary");
@@ -1399,9 +1395,13 @@ fn tween(
     label: &gtk4::Label,
     from: u64,
     to: u64,
-    (delay, span): (f64, f64),
+    span: f64,
     format: impl Fn(u64) -> String + 'static,
 ) {
+    if !libadwaita::is_animations_enabled(label) {
+        label.set_text(&format(to));
+        return;
+    }
     label.set_text(&format(from));
     if from == to {
         return;
@@ -1412,7 +1412,7 @@ fn tween(
         let Some(label) = weak.upgrade() else {
             return glib::ControlFlow::Break;
         };
-        let t = ((start.elapsed().as_secs_f64() - delay) / span).clamp(0.0, 1.0);
+        let t = (start.elapsed().as_secs_f64() / span).clamp(0.0, 1.0);
         let eased = 1.0 - (1.0 - t).powi(3);
         let value = from as f64 + (to as f64 - from as f64) * eased;
         label.set_text(&format(if t >= 1.0 { to } else { value as u64 }));
@@ -1470,7 +1470,12 @@ fn row_tooltip(page: &OverviewPage, data: &Readings, i: usize) -> String {
             "{detail}\n{}",
             tr("Regenerable caches measured independently of cleanup selections.")
         ),
-        2 => format!("{detail}\n{}", tr("Package caches, journal files and unused Flatpak runtimes. Safe amount excludes journal files; review them in System.")),
+        2 => format!(
+            "{detail}\n{}",
+            tr(
+                "Package caches, journal files and unused Flatpak runtimes. Safe amount excludes journal files; review them in System."
+            )
+        ),
         _ => detail,
     }
 }

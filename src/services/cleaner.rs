@@ -26,10 +26,29 @@ pub const TRASH_MAX_FILES: usize = 5_000;
 /// permanente.
 pub fn trash_entries(scan: &ScanResult) -> usize {
     let whole: HashSet<&Path> = scan.whole_dirs.iter().map(PathBuf::as_path).collect();
-    scan.files
+    if whole.is_empty() {
+        return scan.files.len();
+    }
+    let mut units = HashSet::new();
+    let mut individual = 0;
+    for entry in scan
+        .files
         .iter()
-        .filter(|file| !file.path.ancestors().skip(1).any(|dir| whole.contains(dir)))
-        .count()
+        .chain(&scan.directories)
+        .chain(&scan.unit_dirs)
+    {
+        if let Some(root) = entry
+            .path
+            .ancestors()
+            .filter(|dir| whole.contains(dir))
+            .last()
+        {
+            units.insert(root);
+        } else if !entry.is_directory {
+            individual += 1;
+        }
+    }
+    individual + units.len()
 }
 
 /// Obtiene la identidad del archivo para comprobar que sigue siendo el objetivo revisado.
@@ -87,6 +106,20 @@ struct CleanContext {
     too_many_for_trash: bool,
 }
 
+impl CleanContext {
+    fn new(open_files: HashSet<(u64, u64)>) -> Self {
+        Self {
+            open_files,
+            trash_root: dirs::data_local_dir().map(|d| d.join("Trash")),
+            browser_profile_roots: BrowserType::all()
+                .iter()
+                .flat_map(|b| b.config_roots())
+                .collect(),
+            too_many_for_trash: false,
+        }
+    }
+}
+
 pub struct Cleaner {
     security: SecurityAuditor,
     cancelled: Arc<AtomicBool>,
@@ -95,6 +128,20 @@ pub struct Cleaner {
 }
 
 impl Cleaner {
+    /// La confirmación usa las mismas excepciones que el borrado, sin consultar /proc.
+    pub fn bypasses_trash(scan: &ScanResult, secure_browser_data: bool) -> bool {
+        let context = CleanContext::new(HashSet::new());
+        let cleaner = Self::with_options(CleanOptions {
+            removal_method: RemovalMethod::Trash,
+            secure_browser_data,
+            ..Default::default()
+        });
+        scan.files
+            .iter()
+            .chain(&scan.directories)
+            .any(|entry| cleaner.method_for(&entry.path, &context) != RemovalMethod::Trash)
+    }
+
     /// Inicializa el estado y las dependencias de este componente para gestionar la ejecución
     /// de limpieza.
     pub fn new() -> Self {
@@ -291,20 +338,16 @@ impl Cleaner {
         // interfaz en resultados de análisis grandes.
         let browser_table = Self::browser_path_table();
         let running_browsers: HashSet<BrowserType> = BrowserType::running_browsers();
-        let mut context = CleanContext {
-            open_files: open_file_ids(),
-            trash_root: dirs::data_local_dir().map(|d| d.join("Trash")),
-            browser_profile_roots: BrowserType::all()
-                .iter()
-                .flat_map(|b| b.config_roots())
-                .collect(),
-            too_many_for_trash: false,
-        };
+        let mut context = CleanContext::new(open_file_ids());
 
         // Decide solo con el análisis, el mismo recuento que muestra el diálogo de
         // confirmación, para que una carpeta que no puede ir como unidad jamás convierta
         // en permanente una limpieza que al usuario le dijeron que iba a la papelera.
-        let entries = trash_entries(scan_result);
+        let entries = if self.options.removal_method == RemovalMethod::Trash {
+            trash_entries(scan_result)
+        } else {
+            0
+        };
         context.too_many_for_trash =
             self.options.removal_method == RemovalMethod::Trash && entries > TRASH_MAX_FILES;
         if context.too_many_for_trash {
@@ -340,7 +383,7 @@ impl Cleaner {
             }
 
             let method = self.method_for(&file.path, &context);
-            match self.delete_file(&file.path, method, &context) {
+            match self.delete_file(file, method, &context) {
                 Ok((size, outcome)) => {
                     self.report(size);
                     result.add_deleted_file(file.path.clone(), size);
@@ -366,13 +409,16 @@ impl Cleaner {
                     result.add_skipped(file.path.clone(), ALREADY_REMOVED_REASON);
                     debug!("Already removed: {}", file.path.display());
                 }
+                Err(e @ CleanError::Changed(_)) => {
+                    result.add_skipped(file.path.clone(), e.to_string());
+                }
                 Err(CleanError::InUse(_)) => {
                     result.add_skipped(file.path.clone(), IN_USE_REASON);
                     debug!("In use, kept: {}", file.path.display());
                 }
                 Err(e) => {
                     if matches!(e, CleanError::NoTrashSpace(_)) {
-                        result.files_no_trash_space += 1;
+                        result.files_no_trash_space.insert(file.path.clone());
                     }
                     result.add_failed(file.path.clone(), e.to_string());
                     warn!("Failed to delete {}: {}", file.path.display(), e);
@@ -392,7 +438,7 @@ impl Cleaner {
                 break;
             }
 
-            match self.delete_directory(&dir.path) {
+            match self.delete_directory(dir) {
                 Ok(()) => {
                     result.add_deleted_directory(dir.path.clone());
                     debug!("Deleted directory: {}", dir.path.display());
@@ -403,6 +449,8 @@ impl Cleaner {
                             dir.path.clone(),
                             "Directory was preserved because it is not empty",
                         );
+                    } else if matches!(e, CleanError::Changed(_)) {
+                        result.add_skipped(dir.path.clone(), e.to_string());
                     } else if matches!(e, CleanError::AlreadyRemoved(_)) {
                         result.add_skipped(dir.path.clone(), ALREADY_REMOVED_REASON);
                     } else {
@@ -448,20 +496,24 @@ impl Cleaner {
             }
         }
 
-        let mut members: HashMap<&Path, (Vec<&FileEntry>, Vec<&FileEntry>)> = HashMap::new();
-        let unit_of = |path: &Path| path.ancestors().find_map(|dir| units.get(dir).copied());
-        for file in &scan_result.files {
-            if let Some(unit) = unit_of(&file.path) {
-                members.entry(unit).or_default().0.push(file);
-            }
-        }
-        for dir in &scan_result.directories {
-            if let Some(unit) = unit_of(&dir.path) {
-                members.entry(unit).or_default().1.push(dir);
+        // Una tabla por raíz evita duplicar entradas al combinar varios análisis.
+        let mut members: HashMap<&Path, HashMap<&Path, &FileEntry>> = HashMap::new();
+        for entry in scan_result
+            .unit_dirs
+            .iter()
+            .chain(&scan_result.directories)
+            .chain(&scan_result.files)
+        {
+            if let Some(root) = entry
+                .path
+                .ancestors()
+                .find_map(|dir| units.get(dir).copied())
+            {
+                members.entry(root).or_default().insert(&entry.path, entry);
             }
         }
 
-        for (root, (files, dirs)) in members {
+        for (root, expected) in members {
             if self.is_cancelled() {
                 break;
             }
@@ -473,96 +525,85 @@ impl Cleaner {
             {
                 continue;
             }
-            let Some(metadata) = self.whole_dir_ready(root, context) else {
+            let Some((metadata, entries)) = self.verified_tree(root, context, expected) else {
                 continue;
             };
-            let size: u64 = files.iter().map(|file| file.size).sum();
-
-            let removed = match method {
-                RemovalMethod::Trash => gio::File::for_path(root)
-                    .trash(None::<&gio::Cancellable>)
-                    .map_err(|e| e.message().to_string()),
-                _ => self.remove_tree(root).map_err(|e| e.to_string()),
-            };
-            // El borrado recursivo informa de su progreso a medida que avanza; un movimiento
-            // a la papelera es un solo paso, contabilizado aquí.
-            let report = method == RemovalMethod::Trash;
-            if let Err(error) = removed {
-                warn!(
-                    "Could not remove {} as a whole ({error}); going file by file",
-                    root.display()
-                );
-                // Un borrado recursivo fallido puede haber retirado parte de él.
-                for entry in files.iter().chain(dirs.iter()) {
-                    if fs::symlink_metadata(&entry.path)
-                        .is_err_and(|e| e.kind() == ErrorKind::NotFound)
-                    {
-                        self.mark_removed(entry, result, report);
-                        handled.insert(entry.path.clone());
-                    }
-                }
-                continue;
-            }
-
-            info!(
-                "Removed {} as one unit ({} files, {:?})",
-                root.display(),
-                files.len(),
-                method
-            );
-            for entry in files.iter().chain(dirs.iter()) {
-                self.mark_removed(entry, result, report);
-                handled.insert(entry.path.clone());
-            }
-            if !dirs.iter().any(|dir| dir.path == root) {
-                result.add_deleted_directory(root.to_path_buf());
+            if self.is_cancelled() {
+                result.cancelled = true;
+                break;
             }
             if method == RemovalMethod::Trash {
-                result.files_trashed += files.len();
+                if let Err(error) = gio::File::for_path(root).trash(None::<&gio::Cancellable>) {
+                    warn!(
+                        "Could not trash {} as a whole ({error}); going file by file",
+                        root.display()
+                    );
+                    continue;
+                }
+                let files = entries.iter().filter(|entry| !entry.is_directory);
+                let size = files.clone().map(|file| file.size).sum();
+                result.files_trashed += files.count();
                 result.trashed_files.push(TrashedFile {
                     path: root.to_path_buf(),
                     size,
                     id: Some(file_id(&metadata)),
                 });
+                for entry in entries {
+                    self.mark_removed(entry, result);
+                    handled.insert(entry.path.clone());
+                }
+                continue;
+            }
+
+            // Solo se retiran rutas del inventario. Un archivo nuevo impide quitar
+            // su carpeta y los fallos se reevalúan en la pasada individual.
+            for entry in entries {
+                if self.is_cancelled() {
+                    result.cancelled = true;
+                    break;
+                }
+                let path = &entry.path;
+                let Ok(current) = fs::symlink_metadata(path) else {
+                    continue;
+                };
+                if !entry.matches_scan(&current) {
+                    continue;
+                }
+                let removed = if entry.is_directory {
+                    fs::remove_dir(path)
+                } else {
+                    fs::remove_file(path)
+                };
+                if removed.is_ok() {
+                    self.mark_removed(entry, result);
+                    handled.insert(path.clone());
+                    if context.too_many_for_trash && !entry.is_directory {
+                        result.files_too_many_for_trash += 1;
+                    }
+                }
             }
         }
         handled
     }
 
-    /// Retira un árbol autorizado y registra sus resultados para mantener un recuento fiel de
-    /// la limpieza.
-    fn remove_tree(&self, root: &Path) -> std::io::Result<()> {
-        for entry in WalkDir::new(root).follow_links(false).contents_first(true) {
-            if self.is_cancelled() {
-                return Err(std::io::Error::new(ErrorKind::Interrupted, "cancelled"));
-            }
-            let entry = entry.map_err(std::io::Error::from)?;
-            if entry.file_type().is_dir() {
-                fs::remove_dir(entry.path())?;
-            } else {
-                let size = entry.metadata().map(|meta| meta.len()).unwrap_or(0);
-                fs::remove_file(entry.path())?;
-                self.report(size);
-            }
-        }
-        Ok(())
-    }
-
     /// Registra las rutas y tamaños eliminados para descontarlos del inventario y del progreso.
-    fn mark_removed(&self, entry: &FileEntry, result: &mut CleanResult, report: bool) {
+    fn mark_removed(&self, entry: &FileEntry, result: &mut CleanResult) {
         if entry.is_directory {
             result.add_deleted_directory(entry.path.clone());
         } else {
-            if report {
-                self.report(entry.size);
-            }
+            self.report(entry.size);
             result.add_deleted_file(entry.path.clone(), entry.size);
         }
     }
 
-    /// Comprueba que una carpeta puede eliminarse completa antes de evitar el recorrido archivo
-    /// por archivo.
-    fn whole_dir_ready(&self, root: &Path, context: &CleanContext) -> Option<fs::Metadata> {
+    /// Comprueba el inventario completo y conserva el orden de hijos a padres para
+    /// retirar solo entradas verificadas, sin volver a recorrer ni ordenar el árbol.
+    fn verified_tree<'a>(
+        &self,
+        root: &Path,
+        context: &CleanContext,
+        mut expected: HashMap<&Path, &'a FileEntry>,
+    ) -> Option<(fs::Metadata, Vec<&'a FileEntry>)> {
         if !self.security.audit_for_deletion(root).is_safe {
             return None;
         }
@@ -570,12 +611,18 @@ impl Cleaner {
         if !metadata.is_dir() {
             return None;
         }
-        for entry in WalkDir::new(root).follow_links(false) {
+        let mut verified = Vec::with_capacity(expected.len());
+        for entry in WalkDir::new(root).follow_links(false).contents_first(true) {
+            if self.is_cancelled() {
+                return None;
+            }
             let entry = entry.ok()?;
             // Sin seguir enlaces, esta es la propia entrada.
             let meta = entry.metadata().ok()?;
             let file_type = meta.file_type();
-            if !(file_type.is_file() || file_type.is_dir() || file_type.is_symlink())
+            let reviewed = expected.remove(entry.path())?;
+            if !reviewed.matches_scan(&meta)
+                || !(file_type.is_file() || file_type.is_dir() || file_type.is_symlink())
                 || meta.uid() != metadata.uid()
                 || (file_type.is_file() && context.open_files.contains(&(meta.dev(), meta.ino())))
             {
@@ -586,8 +633,9 @@ impl Cleaner {
                 );
                 return None;
             }
+            verified.push(reviewed);
         }
-        Some(metadata)
+        expected.is_empty().then_some((metadata, verified))
     }
 
     /// Verifica que el objetivo sigue existiendo para distinguir los elementos ya retirados de
@@ -618,14 +666,15 @@ impl Cleaner {
             .trash_root
             .as_ref()
             .is_some_and(|root| path.starts_with(root));
-        let browser_profile = context
-            .browser_profile_roots
-            .iter()
-            .any(|root| path.starts_with(root));
+        let browser_profile = self.options.secure_browser_data
+            && context
+                .browser_profile_roots
+                .iter()
+                .any(|root| path.starts_with(root));
 
         match self.options.removal_method {
             RemovalMethod::Secure => RemovalMethod::Secure,
-            _ if self.options.secure_browser_data && browser_profile => RemovalMethod::Secure,
+            _ if browser_profile => RemovalMethod::Secure,
             RemovalMethod::Trash if !in_trash && !context.too_many_for_trash => {
                 RemovalMethod::Trash
             }
@@ -637,10 +686,11 @@ impl Cleaner {
     /// seguridad de la limpieza.
     fn delete_file(
         &self,
-        path: &Path,
+        entry: &FileEntry,
         method: RemovalMethod,
         context: &CleanContext,
     ) -> Result<(u64, FileOutcome), CleanError> {
+        let path = entry.path.as_path();
         Self::ensure_present(path)?;
 
         let audit = self.security.audit_for_deletion(path);
@@ -661,6 +711,9 @@ impl Cleaner {
                 .unwrap_or_else(|| CleanError::SecurityViolation(e.to_string()))
         })?;
 
+        if !entry.matches_scan(&metadata) {
+            return Err(CleanError::Changed(path.to_path_buf()));
+        }
         let actual_size = metadata.len();
 
         if context
@@ -712,7 +765,8 @@ impl Cleaner {
 
     /// Revalida y elimina un directorio para completar la limpieza sin ignorar sus
     /// restricciones.
-    fn delete_directory(&self, path: &Path) -> Result<(), CleanError> {
+    fn delete_directory(&self, entry: &FileEntry) -> Result<(), CleanError> {
+        let path = entry.path.as_path();
         Self::ensure_present(path)?;
 
         let audit = self.security.audit_for_deletion(path);
@@ -726,13 +780,16 @@ impl Cleaner {
             return Err(CleanError::SecurityViolation(violation));
         }
 
-        self.security.verify_before_deletion(path).map_err(|e| {
+        let metadata = self.security.verify_before_deletion(path).map_err(|e| {
             // La entrada puede haber desaparecido tras la comprobación de presencia anterior.
             Self::ensure_present(path)
                 .err()
                 .unwrap_or_else(|| CleanError::SecurityViolation(e.to_string()))
         })?;
 
+        if !entry.matches_scan(&metadata) {
+            return Err(CleanError::Changed(path.to_path_buf()));
+        }
         let is_empty = path
             .read_dir()
             .map(|mut d| d.next().is_none())
@@ -780,10 +837,20 @@ mod tests {
             false,
         ));
         assert_eq!(trash_entries(&scan), TRASH_MAX_FILES + 11);
-        // La carpeta va a la papelera como una sola entrada; solo cuenta el archivo suelto.
+        // La carpeta va a la papelera como una sola entrada además del archivo suelto.
         scan.whole_dirs
             .push(PathBuf::from("/home/u/p/target/debug"));
-        assert_eq!(trash_entries(&scan), 1);
+        assert_eq!(trash_entries(&scan), 2);
+        scan.whole_dirs
+            .push(PathBuf::from("/home/u/p/target/debug/sub"));
+        assert_eq!(trash_entries(&scan), 2);
+        scan.add_directory(FileEntry::new(
+            PathBuf::from("/home/u/p/target/debug/sub"),
+            0,
+            true,
+            false,
+        ));
+        assert_eq!(trash_entries(&scan), 2);
         // Una carpeta que solo comparte prefijo de nombre: sus archivos siguen contando.
         scan.whole_dirs = vec![PathBuf::from("/home/u/p/target/deb")];
         assert_eq!(trash_entries(&scan), TRASH_MAX_FILES + 11);
@@ -1067,6 +1134,124 @@ mod tests {
         }
         let scan = crate::services::Scanner::new().scan_paths(std::slice::from_ref(&root));
         (root, scan)
+    }
+
+    #[test]
+    fn new_files_and_empty_folders_survive_whole_cleanup() {
+        let dir = TempDir::new().unwrap();
+        let (root, scan) = whole_folder(&dir);
+        let extra = root.join("new");
+        fs::write(&extra, b"new data").unwrap();
+        fs::create_dir(root.join("new-folder")).unwrap();
+        let result = Cleaner::new().clean(&scan);
+        assert_eq!(fs::read(extra).unwrap(), b"new data");
+        assert!(root.join("new-folder").is_dir());
+        assert_eq!(result.files_deleted_count(), 50);
+        assert_eq!(result.bytes_freed, 200);
+        assert!(!result.deleted_directories.contains(&root));
+    }
+
+    #[test]
+    fn missing_member_is_not_reported_as_removed() {
+        let dir = TempDir::new().unwrap();
+        let (_, scan) = whole_folder(&dir);
+        let gone = &scan.files[0].path;
+        fs::remove_file(gone).unwrap();
+        let progress = Arc::new(CleanProgress::default());
+        let result = Cleaner::new().with_progress(progress.clone()).clean(&scan);
+        assert_eq!(result.files_deleted_count(), 49);
+        assert_eq!(result.bytes_freed, 196);
+        assert_eq!(progress.files_done.load(Ordering::Relaxed), 49);
+        assert_eq!(progress.bytes_done.load(Ordering::Relaxed), 196);
+        assert!(result.skipped.iter().any(|(path, _)| path == gone));
+    }
+
+    #[test]
+    fn replaced_and_edited_files_survive_all_methods() {
+        for removal_method in [
+            RemovalMethod::Permanent,
+            RemovalMethod::Secure,
+            RemovalMethod::Trash,
+        ] {
+            let dir = TempDir::new().unwrap();
+            let a = dir.path().join("a");
+            let b = dir.path().join("b");
+            fs::write(&a, b"old").unwrap();
+            fs::write(&b, b"old").unwrap();
+            let scan = crate::services::Scanner::new().scan_paths(&[a.clone(), b.clone()]);
+            fs::rename(&a, dir.path().join("original")).unwrap();
+            fs::write(&a, b"new").unwrap();
+            fs::write(&b, b"changed").unwrap();
+            let result = Cleaner::with_options(CleanOptions {
+                removal_method,
+                ..Default::default()
+            })
+            .clean(&scan);
+            assert_eq!(result.skipped.len(), 2);
+            assert_eq!(result.files_deleted_count(), 0);
+            assert_eq!(fs::read(a).unwrap(), b"new");
+            assert_eq!(fs::read(b).unwrap(), b"changed");
+        }
+    }
+
+    #[test]
+    fn changed_cache_member_survives_unit_cleanup() {
+        let dir = TempDir::new().unwrap();
+        let (root, _) = whole_folder(&dir);
+        let scan = crate::services::Scanner::new().scan_directory(&root, false);
+        let changed = root.join("pkg0/f0");
+        fs::write(&changed, b"updated").unwrap();
+        let result = Cleaner::new().clean(&scan);
+        assert_eq!(result.files_deleted_count(), 49);
+        assert_eq!(fs::read(changed).unwrap(), b"updated");
+        assert!(!root.join("pkg1").exists());
+    }
+
+    #[test]
+    fn retry_only_removes_confirmed_no_space_paths() {
+        let dir = TempDir::new().unwrap();
+        let (root, mut scan) = whole_folder(&dir);
+        let retry = scan.files[0].path.clone();
+        let kept = scan.files[1].path.clone();
+        let mut result = CleanResult::new();
+        result.add_skipped(kept.clone(), IN_USE_REASON);
+        let mut other = CleanResult::new();
+        other.files_no_trash_space.insert(retry.clone());
+        result.merge(other);
+        scan.retain_trash_retry(&result.files_no_trash_space);
+        assert_eq!(
+            (scan.file_count, scan.total_size, scan.dir_count),
+            (1, 4, 0)
+        );
+        assert!(scan.whole_dirs.is_empty() && scan.unit_dirs.is_empty());
+        let result = Cleaner::new().clean(&scan);
+        assert_eq!(result.deleted_files, vec![retry]);
+        assert!(kept.exists() && root.exists());
+    }
+
+    #[test]
+    fn browser_preview_respects_secure_setting() {
+        let mut scan = ScanResult::new();
+        let path = BrowserType::Firefox.config_roots()[0].join("cookies.sqlite");
+        scan.add_file(FileEntry::new(path, 10, false, false));
+        assert!(Cleaner::bypasses_trash(&scan, true));
+        assert!(!Cleaner::bypasses_trash(&scan, false));
+    }
+
+    #[test]
+    fn trash_bytes_are_not_immediately_freed() {
+        let mut result = CleanResult::new();
+        result.add_deleted_file("a".into(), 40);
+        result.add_deleted_file("b".into(), 20);
+        result.trashed_files.push(TrashedFile {
+            path: "a".into(),
+            size: 40,
+            id: None,
+        });
+        assert_eq!(
+            result.formatted_bytes_freed(),
+            bytesize::ByteSize(20).to_string()
+        );
     }
 
     /// Verifica que una carpeta completa se procesa como una unidad.

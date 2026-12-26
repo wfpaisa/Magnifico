@@ -18,12 +18,12 @@ struct Flight {
     size: f64,
     token: &'static str,
     target: glib::WeakRef<gtk4::Widget>,
-    landed: bool,
 }
 
 #[derive(Default)]
 struct State {
     flights: Vec<Flight>,
+    hit: Option<glib::SourceId>,
     tick: Option<gtk4::TickCallbackId>,
 }
 
@@ -45,9 +45,8 @@ impl FlightLayer {
         let drawn = state.clone();
         area.set_draw_func(move |area, cr, _, _| {
             let t = now();
-            let dark = area
-                .root()
-                .is_some_and(|r| r.has_css_class("magnifico-dark"));
+            // Resuelve cada color una vez por fotograma para respetar cambios de tema.
+            let mut colors = std::collections::HashMap::new();
             for f in &drawn.borrow().flights {
                 if t < f.start {
                     continue;
@@ -57,22 +56,17 @@ impl FlightLayer {
                     continue;
                 }
                 // Acelera hacia la papelera y se reduce por el camino.
-                let e = p * p;
+                let e = p * (0.5 + 0.5 * p);
                 let x = f.from.0 + (f.to.0 - f.from.0) * e;
                 let y = f.from.1 + (f.to.1 - f.from.1) * e;
-                let token = if dark {
-                    f.token.replacen("pc_", "pc_dark_", 1)
-                } else {
-                    f.token.to_string()
-                };
-                let c = area
-                    .style_context()
-                    .lookup_color(&token)
-                    .unwrap_or_else(|| gtk4::gdk::RGBA::new(0.6, 0.6, 0.6, 1.0));
+                let c = colors
+                    .entry(f.token)
+                    .or_insert_with(|| super::overview_grid::lookup(area, f.token));
                 let size = (f.size + 2.0) * (1.0 - 0.6 * e);
                 let alpha = 1.0 - ((p - 0.85) / 0.15).max(0.0);
                 // Breve estela detrás de la celda y, después, la propia celda.
-                let back = (p - 0.12).max(0.0).powi(2);
+                let back = (p - 0.10).max(0.0);
+                let back = back * (0.5 + 0.5 * back);
                 cr.set_source_rgba(
                     f64::from(c.red()),
                     f64::from(c.green()),
@@ -140,7 +134,6 @@ impl FlightLayer {
             size: origin.2,
             token,
             target: target.downgrade(),
-            landed: false,
         });
         self.ensure_tick();
     }
@@ -154,29 +147,34 @@ impl FlightLayer {
         let state = self.state.clone();
         let id = self.area.add_tick_callback(move |area, _| {
             let t = now();
-            let mut hits = Vec::new();
+            let mut hit = None;
             let busy = {
                 let mut state = state.borrow_mut();
-                for f in &mut state.flights {
-                    if !f.landed && t >= f.start + f.duration {
-                        f.landed = true;
-                        hits.push(f.target.clone());
+                state.flights.retain(|f| {
+                    if t < f.start + f.duration {
+                        return true;
                     }
-                }
-                state.flights.retain(|f| t < f.start + f.duration);
+                    if hit.is_none() {
+                        hit = f.target.upgrade();
+                    }
+                    false
+                });
                 !state.flights.is_empty()
             };
-            // El botón de la papelera se ilumina un instante en cada aterrizaje.
-            for target in hits {
-                if let Some(widget) = target.upgrade() {
-                    widget.add_css_class("pc-trash-hit");
-                    glib::timeout_add_local_once(
-                        std::time::Duration::from_millis(140),
-                        move || {
-                            widget.remove_css_class("pc-trash-hit");
-                        },
-                    );
+            // Todos los vuelos comparten la papelera. Prolonga un único destello.
+            if let Some(widget) = hit {
+                if let Some(timer) = state.borrow_mut().hit.take() {
+                    timer.remove();
                 }
+                widget.add_css_class("pc-trash-hit");
+                let pending = state.clone();
+                state.borrow_mut().hit = Some(glib::timeout_add_local_once(
+                    std::time::Duration::from_millis(140),
+                    move || {
+                        pending.borrow_mut().hit = None;
+                        widget.remove_css_class("pc-trash-hit");
+                    },
+                ));
             }
             area.queue_draw();
             if busy {

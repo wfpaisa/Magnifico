@@ -72,7 +72,11 @@ pub fn confirm(
             merged.merge(item.scan.clone());
         }
         let over_limit = crate::services::trash_entries(&merged) > crate::services::TRASH_MAX_FILES;
+        let exceptions = settings.removal_method == crate::models::RemovalMethod::Trash
+            && !over_limit
+            && Cleaner::bypasses_trash(&merged, settings.secure_browser_data);
         let trash = settings.removal_method == crate::models::RemovalMethod::Trash
+            && !exceptions
             && items.iter().all(|(_, i)| i.command.is_none())
             && !over_limit;
         let cards = items
@@ -110,13 +114,23 @@ pub fn confirm(
                 safe: item.safety == Safety::Safe,
             })
             .collect();
-        let mut notice = tr(if items.iter().any(|(_, i)| i.command.is_some()) {
-            "Commands remove data directly. Administrator approval may be required."
-        } else if trash {
-            "Files can be restored from the trash. Space is freed only when you empty it"
-        } else {
-            "Files will be permanently deleted. This cannot be undone."
-        });
+        let mut notice = String::new();
+        if items.iter().any(|(_, i)| i.command.is_some()) {
+            notice = tr("Commands remove data directly. Administrator approval may be required.");
+        }
+        if !merged.is_empty() {
+            if !notice.is_empty() {
+                notice.push_str("\n\n");
+            }
+            notice.push_str(&tr(if exceptions {
+                "Some files will bypass the Trash and cannot be restored."
+            } else if !over_limit && settings.removal_method == crate::models::RemovalMethod::Trash
+            {
+                "Files can be restored from the trash. Space is freed only when you empty it"
+            } else {
+                "Files will be permanently deleted. This cannot be undone."
+            }));
+        }
         // Un programa trabaja dentro de estos archivos: se avisa, pero el usuario decide.
         for (_, item) in items.iter().filter(|(_, i)| !i.in_use.is_empty()) {
             notice.push_str("\n\n");
@@ -231,11 +245,14 @@ fn run(
         }
         let mut report = tr_args(
             "Freed {size} from selected files.",
-            &[(
-                "{size}",
-                &bytesize::ByteSize(result.bytes_freed).to_string(),
-            )],
+            &[("{size}", &result.formatted_bytes_freed())],
         );
+        if result.files_trashed > 0 {
+            report.push_str(&tr_args(
+                "\n{count} files were moved to the trash. Their space is freed when you empty it.",
+                &[("{count}", &crate::i18n::format_count(result.files_trashed))],
+            ));
+        }
         for title in &completed {
             report.push_str(&format!(
                 "\n{}",
@@ -254,26 +271,22 @@ fn run(
         for error in &errors {
             report.push_str(&format!("\n{error}"));
         }
-        let warning =
-            !errors.is_empty() || !result.failed.is_empty() || result.blocked_reason.is_some();
+        let warning = !errors.is_empty()
+            || !result.failed.is_empty()
+            || !result.skipped.is_empty()
+            || result.blocked_reason.is_some();
         let _ = tx.send_blocking((result, completed, report, warning));
     });
     glib::spawn_future_local(async move {
         let received = rx.recv().await;
         progress_window.close();
-        if let Ok((result, completed, report, warning)) = received {
+        if let Ok((mut result, completed, report, warning)) = received {
             let blocked = result.blocked_reason.clone();
-            let no_trash_space = if result.cancelled {
-                0
+            let retry_paths = if result.cancelled {
+                Default::default()
             } else {
-                result.files_no_trash_space
+                std::mem::take(&mut result.files_no_trash_space)
             };
-            let removed: std::collections::HashSet<_> = result
-                .deleted_files
-                .iter()
-                .chain(&result.deleted_directories)
-                .cloned()
-                .collect();
             let mut update = crate::services::removal_update::RemovalUpdate::from(&result);
             update.commands = completed.clone();
             if window.root().is_some() {
@@ -303,11 +316,12 @@ fn run(
                     );
                 });
                 window.show_blocked_dialog(reason, Some(allow));
-            } else if no_trash_space > 0
+            } else if !retry_paths.is_empty()
                 && options.removal_method == crate::models::RemovalMethod::Trash
             {
                 // El disco está lleno: con permiso, se borra sin papelera lo que quedó.
-                if super::dialogs::confirm_delete_without_trash(&window, no_trash_space, None).await
+                if super::dialogs::confirm_delete_without_trash(&window, retry_paths.len(), None)
+                    .await
                 {
                     // Los comandos ya corrieron; solo se reintentan los archivos que quedaron.
                     let remaining: Selection = retry_items
@@ -315,7 +329,7 @@ fn run(
                         .filter(|(_, item)| item.command.is_none())
                         .filter_map(|(key, item)| {
                             let mut item = (*item).clone();
-                            item.scan.remove_cleaned(&removed);
+                            item.scan.retain_trash_retry(&retry_paths);
                             item.bytes = item.scan.total_size;
                             (!item.scan.is_empty()).then(|| (key, Arc::new(item)))
                         })

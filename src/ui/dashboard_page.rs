@@ -873,13 +873,30 @@ impl DashboardPage {
         scan.merge(bulk.clone());
         let cards = super::removal_dialog::scan_items(&scan);
         let settings = self.imp().storage.borrow().as_ref().unwrap().get_settings();
-        let notice = format!(
+        let trash_requested = settings.removal_method == crate::models::RemovalMethod::Trash;
+        let over_limit = trash_requested
+            && crate::services::trash_entries(private) > crate::services::TRASH_MAX_FILES;
+        let exceptions = trash_requested
+            && !over_limit
+            && Cleaner::bypasses_trash(private, settings.secure_browser_data);
+        let mut notice = format!(
             "{}\n{}",
             crate::i18n::tr(
                 "Regenerable caches are deleted directly. Other files use your removal method."
             ),
             detail.clone().unwrap_or_default()
         );
+        if over_limit || !trash_requested {
+            notice.push('\n');
+            notice.push_str(&crate::i18n::tr(
+                "Files will be permanently deleted. This cannot be undone.",
+            ));
+        } else if exceptions {
+            notice.push('\n');
+            notice.push_str(&crate::i18n::tr(
+                "Some files will bypass the Trash and cannot be restored.",
+            ));
+        }
         let page = self.downgrade();
         let parent = self
             .root()
@@ -890,9 +907,7 @@ impl DashboardPage {
             &parent,
             "Confirm Cleanup",
             cards,
-            settings.removal_method == crate::models::RemovalMethod::Trash
-                && bulk.is_empty()
-                && crate::services::trash_entries(private) <= crate::services::TRASH_MAX_FILES,
+            trash_requested && bulk.is_empty() && !over_limit && !exceptions,
             &notice,
             move |confirmed| {
                 if confirmed {
@@ -1124,7 +1139,8 @@ impl DashboardPage {
         // La limpieza del registro del sistema requiere una solicitud interactiva de
         // PolicyKit y, por ello, las ejecuciones programadas en segundo plano la
         // omiten deliberadamente.
-        let clean_system_journal = interactive && settings.system_journal_cleanup_enabled;
+        let clean_system_journal =
+            interactive && !skip_trash && settings.system_journal_cleanup_enabled;
         let log_retention_days = settings.log_retention_days;
 
         let progress = Arc::new(CleanProgress::default());
@@ -1236,6 +1252,13 @@ impl DashboardPage {
                 };
                 let total_failures = result.failed_count() + usize::from(journal_failed);
                 let mut journal_note = journal_note;
+                if !result.skipped.is_empty() {
+                    journal_note.push('\n');
+                    journal_note.push_str(&crate::i18n::tr_args(
+                        "Skipped items: {count}",
+                        &[("{count}", &crate::i18n::format_count(result.skipped.len()))],
+                    ));
+                }
                 if result.files_overwritten > 0 {
                     journal_note.push_str(&crate::i18n::tr_args(
                         "\n{count} files were overwritten before deletion.",
@@ -1277,7 +1300,7 @@ impl DashboardPage {
                                 ("{journal}", &journal_note),
                             ],
                         ),
-                        total_failures > 0 || result.cancelled,
+                        total_failures > 0 || !result.skipped.is_empty() || result.cancelled,
                     );
                 } else if total_failures > 0 || result.cancelled {
                     tracing::warn!(
@@ -1314,19 +1337,22 @@ impl DashboardPage {
                 // como obsoletos.
                 page.refresh();
 
-                if asks_without_trash && !result.cancelled && result.files_no_trash_space > 0 {
+                if asks_without_trash
+                    && !result.cancelled
+                    && !result.files_no_trash_space.is_empty()
+                {
                     page.imp().operation_cancel.replace(None);
                     running_flag.store(false, Ordering::SeqCst);
                     page.set_operation_controls(false);
                     if super::dialogs::confirm_delete_without_trash(
                         &page,
-                        result.files_no_trash_space,
+                        result.files_no_trash_space.len(),
                         None,
                     )
                     .await
                     {
                         let mut remaining = log_scan_result.clone();
-                        remaining.remove_cleaned(&cleaned_paths);
+                        remaining.retain_trash_retry(&result.files_no_trash_space);
                         if !remaining.is_empty() {
                             page.execute_clean_parts(&remaining, None, true, lift_limits, true);
                         }

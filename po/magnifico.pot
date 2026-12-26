@@ -3334,3 +3334,6 @@ msgstr ""
 
 msgid "Uninstall Failed"
 msgstr ""
+
+msgid "Some files will bypass the Trash and cannot be restored."
+msgstr ""

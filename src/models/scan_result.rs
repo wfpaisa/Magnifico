@@ -1,4 +1,6 @@
 use std::collections::HashSet;
+use std::fs::Metadata;
+use std::os::unix::fs::MetadataExt;
 use std::path::PathBuf;
 use thiserror::Error;
 
@@ -8,13 +10,55 @@ pub struct FileEntry {
     pub size: u64,
     pub is_directory: bool,
     pub is_symlink: bool,
+    snapshot: Option<Snapshot>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+struct Snapshot {
+    device: u64,
+    inode: u64,
+    // Al retirar hijos cambia la fecha del directorio, pero no su identidad.
+    file: Option<(u64, i64, i64)>,
+}
+
+impl Snapshot {
+    fn capture(meta: &Metadata) -> Self {
+        Self {
+            device: meta.dev(),
+            inode: meta.ino(),
+            file: (!meta.is_dir()).then(|| (meta.len(), meta.mtime(), meta.mtime_nsec())),
+        }
+    }
 }
 
 impl FileEntry {
+    /// Reutiliza los metadatos del recorrido para identificar el objeto revisado sin otra lectura.
+    pub fn scanned(path: PathBuf, size: u64, meta: &Metadata) -> Self {
+        Self {
+            path,
+            size,
+            is_directory: meta.is_dir(),
+            is_symlink: meta.is_symlink(),
+            snapshot: Some(Snapshot::capture(meta)),
+        }
+    }
+
+    /// Una ruta reutilizada o un archivo editado requieren un nuevo análisis.
+    pub fn matches_scan(&self, meta: &Metadata) -> bool {
+        self.is_directory == meta.is_dir()
+            && self.is_symlink == meta.is_symlink()
+            && self.snapshot.as_ref() == Some(&Snapshot::capture(meta))
+    }
+
     /// Inicializa el estado y las dependencias de este componente para gestionar los resultados
     /// de análisis y limpieza.
+    #[cfg(test)]
     pub fn new(path: PathBuf, size: u64, is_directory: bool, is_symlink: bool) -> Self {
+        let snapshot = std::fs::symlink_metadata(&path)
+            .ok()
+            .map(|m| Snapshot::capture(&m));
         Self {
+            snapshot,
             path,
             size,
             is_directory,
@@ -33,6 +77,8 @@ pub struct ScanResult {
     /// Carpetas cuyo contenido completo está en `files`/`directories`, sin
     /// dejar nada fuera. El limpiador puede retirar cada una como una unidad.
     pub whole_dirs: Vec<PathBuf>,
+    /// Directorios de caché que solo pueden retirarse dentro de una unidad completa.
+    pub unit_dirs: Vec<FileEntry>,
     pub skipped: Vec<(PathBuf, String)>,
     pub security_violations: Vec<String>,
     pub errors: Vec<String>,
@@ -105,6 +151,7 @@ impl ScanResult {
                 self.add_directory(directory);
             }
         }
+        self.unit_dirs.extend(other.unit_dirs);
         for dir in other.whole_dirs {
             if crate::services::disk_scope::includes(&dir) && !self.whole_dirs.contains(&dir) {
                 self.whole_dirs.push(dir);
@@ -126,6 +173,17 @@ impl ScanResult {
         self.files.is_empty() && self.directories.is_empty()
     }
 
+    /// El permiso de reintento se limita a archivos concretos, nunca a sus carpetas.
+    pub fn retain_trash_retry(&mut self, paths: &HashSet<PathBuf>) {
+        self.files.retain(|entry| paths.contains(&entry.path));
+        self.directories.clear();
+        self.unit_dirs.clear();
+        self.whole_dirs.clear();
+        self.dir_count = 0;
+        self.file_count = self.files.len();
+        self.total_size = self.files.iter().map(|entry| entry.size).sum();
+    }
+
     /// Retira los elementos limpiados y conserva los fallidos para reflejar el resultado real.
     pub fn remove_cleaned(&mut self, cleaned_paths: &HashSet<PathBuf>) {
         let remains = |entry: &FileEntry| {
@@ -136,6 +194,7 @@ impl ScanResult {
         };
         self.files.retain(remains);
         self.directories.retain(remains);
+        self.unit_dirs.retain(remains);
         self.whole_dirs
             .retain(|dir| !dir.ancestors().any(|path| cleaned_paths.contains(path)));
         self.file_count = self.files.len();
@@ -151,6 +210,9 @@ impl ScanResult {
 
 #[derive(Debug, Error)]
 pub enum CleanError {
+    #[error("Changed since scan: {0}")]
+    Changed(PathBuf),
+
     #[error("Permission denied: {0}")]
     PermissionDenied(PathBuf),
 
@@ -204,7 +266,7 @@ pub struct CleanResult {
     pub files_too_many_for_trash: usize,
     /// Archivos que no se movieron a la papelera porque el disco está lleno. Se pueden
     /// reintentar sin papelera si el usuario lo autoriza.
-    pub files_no_trash_space: usize,
+    pub files_no_trash_space: HashSet<PathBuf>,
 }
 
 impl CleanResult {
@@ -275,12 +337,13 @@ impl CleanResult {
         self.files_trashed += other.files_trashed;
         self.trashed_files.extend(other.trashed_files);
         self.files_too_many_for_trash += other.files_too_many_for_trash;
-        self.files_no_trash_space += other.files_no_trash_space;
+        self.files_no_trash_space.extend(other.files_no_trash_space);
     }
 
     /// Formatea los bytes liberados para presentar un resumen legible de la limpieza.
     pub fn formatted_bytes_freed(&self) -> String {
-        bytesize::ByteSize(self.bytes_freed).to_string()
+        let trashed = self.trashed_files.iter().map(|entry| entry.size).sum();
+        bytesize::ByteSize(self.bytes_freed.saturating_sub(trashed)).to_string()
     }
 }
 

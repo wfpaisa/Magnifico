@@ -20,14 +20,13 @@ pub const PENDING: usize = usize::MAX;
 const GAP: f64 = 1.0;
 const CORNER: f64 = 4.0;
 /// Segundos que una celda tarda en pasar del destello blanco a su color.
-const FLASH: f64 = 0.35;
+const FLASH: f64 = 0.18;
 /// Ventana en la que las celdas de un cambio eligen su momento aleatorio.
-const SCATTER: f64 = 0.7;
-const BLINK: f64 = 0.6;
-const FLIGHT: f64 = 0.5;
+const SCATTER: f64 = 0.22;
+const STAGGER: f64 = 0.14;
+const FLIGHT: f64 = 0.30;
 /// Eliminaciones permanentes: cada celda se encoge durante este tiempo, en un momento aleatorio.
-const DISSOLVE: f64 = 0.8;
-const DISSOLVE_SPREAD: f64 = 1.2;
+const DISSOLVE: f64 = 0.24;
 
 /// Pequeño generador xorshift: a las celdas solo les hace falta parecer dispersas.
 struct Rng(u64);
@@ -100,14 +99,12 @@ enum Phase {
         at: f64,
         to: usize,
     },
-    /// Parpadea hasta `launch`, es un hueco hasta `land` y después pasa a `free`
-    /// (y más tarde a `after`, cuando la nueva distribución quiera otra cosa).
+    /// Al aterrizar adopta el destino de la lectura más reciente.
     Sweep {
         flash_from: f64,
         launch: f64,
         land: f64,
-        free: usize,
-        after: Option<(f64, usize)>,
+        destination: Option<usize>,
         /// Se encoge en su sitio en lugar de volar hacia la papelera.
         dissolve: bool,
     },
@@ -119,6 +116,17 @@ struct Cell {
     owner: Option<usize>,
     phase: Phase,
     flashed_at: f64,
+}
+
+impl Cell {
+    /// Cambia el destino sin reiniciar el vuelo cuando llega otra lectura.
+    fn redirect_sweep(&mut self, to: Option<usize>) -> bool {
+        let Phase::Sweep { destination, .. } = &mut self.phase else {
+            return false;
+        };
+        *destination = to;
+        true
+    }
 }
 
 #[derive(Clone)]
@@ -341,6 +349,9 @@ impl Grid {
 
     /// Marca los segmentos destacados para distinguir la selección del resto del mapa.
     pub fn set_highlighted(&self, id: Option<usize>) {
+        if self.state.borrow().highlighted == id {
+            return;
+        }
         self.state.borrow_mut().highlighted = id;
         self.area.queue_draw();
     }
@@ -390,9 +401,12 @@ impl Grid {
             let layer = sweep.flights;
             let point = sweep.target.map_or((0.0, 0.0), |t| layer.target_point(t));
             layer_target = sweep.target.map(|_| point);
-            let mut old = vec![0usize; slots.max(free_id + 1)];
+            let mut old = vec![0usize; state.info.len().max(free_id + 1)];
             let mut new = old.clone();
             for c in &state.cells {
+                if matches!(c.phase, Phase::Sweep { .. }) {
+                    continue;
+                }
                 if let Some(o) = c.owner.filter(|&o| o < old.len()) {
                     old[o] += 1;
                 }
@@ -402,7 +416,10 @@ impl Grid {
             }
             for id in (0..old.len()).filter(|&id| id != free_id && new[id] < old[id]) {
                 let mut mine: Vec<(usize, f64)> = (0..cells)
-                    .filter(|&i| state.cells[i].owner == Some(id))
+                    .filter(|&i| {
+                        state.cells[i].owner == Some(id)
+                            && !matches!(state.cells[i].phase, Phase::Sweep { .. })
+                    })
                     .map(|i| {
                         let d = if sweep.target.is_some() {
                             distance(&self.area, layer, i, rows, point)
@@ -418,43 +435,35 @@ impl Grid {
             flying.sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal));
         }
         let dissolve = sweep.as_ref().is_some_and(|s| s.target.is_none());
-        let step = (1.0 / flying.len().max(1) as f64).min(0.03);
-        let mut swept_until = t0;
+        // El primer elemento sale de inmediato, incluso en barridos grandes.
         let mut swept = vec![None; cells];
         for (rank, &(i, _)) in flying.iter().enumerate() {
-            let (launch, span) = if dissolve {
-                (t0 + 0.1 + rng.double_range(0.0, DISSOLVE_SPREAD), DISSOLVE)
-            } else {
-                (t0 + BLINK + rank as f64 * step, FLIGHT)
-            };
-            swept_until = swept_until.max(launch + span);
-            swept[i] = Some(launch);
+            swept[i] = Some(t0 + launch_offset(rank, flying.len()));
         }
-        // Todo lo demás cambia a su dueño final en un momento aleatorio, tras el
-        // barrido cuando lo hay.
-        let base = if swept_until > t0 {
-            swept_until + 0.25
-        } else {
-            t0
-        };
+        // Redistribuye el resto mientras las partículas siguen en vuelo.
+        let base = t0;
         #[allow(clippy::needless_range_loop)]
         for i in 0..cells {
             let to = target.get(i).copied().flatten();
+            if !animated {
+                state.cells[i] = Cell {
+                    owner: to,
+                    phase: Phase::Settled,
+                    flashed_at: f64::MIN,
+                };
+                continue;
+            }
             if let Some(launch) = swept[i] {
                 let land = launch + if dissolve { DISSOLVE } else { FLIGHT };
-                let after = to
-                    .filter(|&to| to != free_id)
-                    .map(|to| (base + rng.double_range(0.0, SCATTER), to));
                 let from = state.cells[i]
                     .owner
-                    .and_then(|o| state.info.get(o).cloned().flatten())
+                    .and_then(|o| state.info.get(o).and_then(Option::as_ref))
                     .map_or("pc_chart_else", |i| i.0);
                 state.cells[i].phase = Phase::Sweep {
                     flash_from: t0,
                     launch,
                     land,
-                    free: free_id,
-                    after,
+                    destination: to,
                     dissolve,
                 };
                 if let (Some(sweep), Some(point), Some(target)) =
@@ -468,27 +477,7 @@ impl Grid {
                 }
                 continue;
             }
-            if let Phase::Sweep {
-                flash_from,
-                launch,
-                land,
-                free,
-                dissolve,
-                ..
-            } = state.cells[i].phase
-            {
-                // Un barrido todavía en vuelo: solo puede cambiar su continuación.
-                let after = to
-                    .filter(|&to| to != free)
-                    .map(|to| (base + rng.double_range(0.0, SCATTER), to));
-                state.cells[i].phase = Phase::Sweep {
-                    flash_from,
-                    launch,
-                    land,
-                    free,
-                    after,
-                    dissolve,
-                };
+            if state.cells[i].redirect_sweep(to) {
                 continue;
             }
             if let Phase::Change { to: planned, .. } = state.cells[i].phase {
@@ -501,7 +490,7 @@ impl Grid {
                 continue;
             }
             match to {
-                Some(to) if animated => {
+                Some(to) => {
                     // Una onda se mueve de izquierda a derecha; si no, las celdas eligen cualquier momento.
                     let at = base
                         + if wave {
@@ -517,14 +506,17 @@ impl Grid {
                 }
             }
         }
-        let busy = state
-            .cells
-            .iter()
-            .any(|c| c.phase != Phase::Settled || c.owner.is_none());
+        let busy = animated
+            && state
+                .cells
+                .iter()
+                .any(|c| c.phase != Phase::Settled || c.owner.is_none());
         drop(state);
         self.area.queue_draw();
         if busy {
             self.start_tick();
+        } else if let Some(tick) = self.state.borrow_mut().tick.take() {
+            tick.remove();
         }
     }
 
@@ -535,9 +527,12 @@ impl Grid {
             return;
         }
         let state = self.state.clone();
+        let last_step = std::cell::Cell::new(None);
         let id = self.area.add_tick_callback(move |area, _| {
             let t = now();
-            let busy = {
+            let mut moving = false;
+            let mut pending = false;
+            {
                 let mut state = state.borrow_mut();
                 for c in &mut state.cells {
                     match c.phase {
@@ -547,22 +542,25 @@ impl Grid {
                             c.phase = Phase::Settled;
                         }
                         Phase::Sweep {
-                            land, free, after, ..
+                            land, destination, ..
                         } if t >= land => {
-                            c.owner = Some(free);
+                            c.owner = destination;
                             c.flashed_at = land;
-                            c.phase =
-                                after.map_or(Phase::Settled, |(at, to)| Phase::Change { at, to });
+                            c.phase = Phase::Settled;
                         }
                         _ => {}
                     }
+                    moving |= c.phase != Phase::Settled || t - c.flashed_at < FLASH;
+                    pending |= c.owner.is_none();
                 }
-                state.cells.iter().any(|c| {
-                    c.phase != Phase::Settled || c.owner.is_none() || t - c.flashed_at < FLASH
-                })
-            };
-            area.queue_draw();
-            if busy {
+            }
+            // El brillo de las celdas pendientes solo cambia once veces por segundo.
+            let step = (t * 11.0) as u64;
+            if moving || !pending || last_step.get() != Some(step) {
+                area.queue_draw();
+            }
+            last_step.set(Some(step));
+            if moving || pending {
                 glib::ControlFlow::Continue
             } else {
                 state.borrow_mut().tick = None;
@@ -709,7 +707,7 @@ fn draw(
                 if t >= launch {
                     // Se encoge y se desvanece donde está.
                     let s = ((t - launch) / (land - launch)).clamp(0.0, 1.0);
-                    let k = 1.0 - s * s;
+                    let k = (1.0 - s).powi(2);
                     let (color, alpha) = match cell
                         .owner
                         .and_then(|o| colors.get(o))
@@ -737,9 +735,10 @@ fn draw(
                 if t >= launch {
                     continue; // un hueco hasta que la celda aterriza
                 }
-                // Parpadea tres veces antes de irse.
-                let blink = ((t - flash_from) / BLINK * 3.0 * std::f64::consts::TAU).sin();
-                white = white.max(if blink > 0.0 { 0.85 } else { 0.0 });
+                // Un único destello suave anticipa la salida.
+                white = white.max(
+                    0.65 * ((t - flash_from) / (launch - flash_from).max(0.001)).clamp(0.0, 1.0),
+                );
                 cell.owner
             }
             _ => cell.owner,
@@ -763,10 +762,49 @@ fn draw(
     }
 }
 
+/// Limita la espera entre salidas y la duración total de la secuencia.
+fn launch_offset(rank: usize, count: usize) -> f64 {
+    rank as f64 * (STAGGER / count.max(1) as f64).min(0.012)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     const CELLS: usize = COLS * ROWS;
+
+    #[test]
+    fn consecutive_updates_keep_the_original_landing_time() {
+        let mut cell = Cell {
+            owner: Some(1),
+            flashed_at: 0.0,
+            phase: Phase::Sweep {
+                flash_from: 0.0,
+                launch: 0.1,
+                land: 0.4,
+                destination: Some(2),
+                dissolve: false,
+            },
+        };
+        assert!(cell.redirect_sweep(None));
+        assert!(cell.redirect_sweep(Some(3)));
+        assert!(matches!(
+            cell.phase,
+            Phase::Sweep {
+                launch: 0.1,
+                land: 0.4,
+                destination: Some(3),
+                ..
+            }
+        ));
+    }
+
+    #[test]
+    fn sweep_starts_immediately_and_finishes_within_half_a_second() {
+        for count in 1..=CELLS {
+            assert_eq!(launch_offset(0, count), 0.0);
+            assert!(launch_offset(count - 1, count) + FLIGHT.max(DISSOLVE) < 0.5);
+        }
+    }
 
     /// Verifica que el reparto de categorías ocupa toda la cuadrícula.
     #[test]

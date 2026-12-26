@@ -292,7 +292,7 @@ impl Scanner {
             } else if meta.is_file() {
                 let audit = self.security.audit_for_deletion(path);
                 if audit.is_safe {
-                    result.add_file(FileEntry::new(path.clone(), meta.len(), false, false));
+                    result.add_file(FileEntry::scanned(path.clone(), meta.len(), &meta));
                 } else {
                     for violation in audit.violations {
                         result.add_skipped(path.clone(), violation.to_string());
@@ -449,15 +449,11 @@ impl Scanner {
         if include_dirs && !self.is_cancelled() {
             let entry_audit = self.security.audit_for_deletion(match_path);
             if entry_audit.is_safe {
-                let is_symlink = std::fs::symlink_metadata(match_path)
-                    .map(|m| m.file_type().is_symlink())
-                    .unwrap_or(false);
-                match_result.add_directory(FileEntry::new(
-                    match_path.to_path_buf(),
-                    0,
-                    true,
-                    is_symlink,
-                ));
+                let Ok(meta) = std::fs::symlink_metadata(match_path) else {
+                    return match_result;
+                };
+                let is_symlink = meta.is_symlink();
+                match_result.add_directory(FileEntry::scanned(match_path.to_path_buf(), 0, &meta));
                 // Nothing inside was left out: the folder goes as one unit.
                 if complete && !is_symlink {
                     match_result.whole_dirs = vec![match_path.to_path_buf()];
@@ -730,11 +726,10 @@ impl Scanner {
                     continue;
                 }
 
-                result.add_file(FileEntry::new(
+                result.add_file(FileEntry::scanned(
                     path.to_path_buf(),
                     metadata.len(),
-                    false,
-                    false,
+                    &metadata,
                 ));
             }
         }
@@ -821,17 +816,15 @@ impl Scanner {
             return result;
         }
 
-        let is_symlink = metadata.file_type().is_symlink();
         if metadata.is_dir() {
             result.merge(Self::without_extension_storage(
                 self.scan_directory(path, recurse_dirs),
             ));
         } else {
-            result.add_file(FileEntry::new(
+            result.add_file(FileEntry::scanned(
                 path.to_path_buf(),
                 metadata.len(),
-                false,
-                is_symlink,
+                &metadata,
             ));
         }
 
@@ -1021,23 +1014,19 @@ impl Scanner {
                 }
             }
 
-            let is_symlink = file_type.is_symlink();
             let size = if metadata.is_file() {
                 metadata.len()
             } else {
                 0
             };
 
-            let file_entry = FileEntry::new(
-                entry_path.to_path_buf(),
-                size,
-                metadata.is_dir(),
-                is_symlink,
-            );
+            let file_entry = FileEntry::scanned(entry_path.to_path_buf(), size, &metadata);
 
             if metadata.is_dir() {
                 if include_dirs {
                     result.add_directory(file_entry);
+                } else if whole_children && unfiltered {
+                    result.unit_dirs.push(file_entry);
                 }
             } else {
                 result.add_file(file_entry);
@@ -1132,11 +1121,10 @@ impl Scanner {
             return self.scan_directory(path, false);
         }
 
-        result.add_file(FileEntry::new(
+        result.add_file(FileEntry::scanned(
             path.to_path_buf(),
             metadata.len(),
-            false,
-            metadata.file_type().is_symlink(),
+            &metadata,
         ));
         result
     }

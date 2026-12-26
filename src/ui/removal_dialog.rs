@@ -123,7 +123,7 @@ impl Sheet {
             &[("{count}", &format_count(count)), ("{size}", &size(bytes))],
         ));
         self.total.set_text(&tr_args(
-            "Freeing {size}",
+            "Selected {size}",
             &[("{size}", &size(bytes + extra))],
         ));
         self.apply.set_label(&tr_args(

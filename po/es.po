@@ -4272,3 +4272,6 @@ msgstr "La autorización se canceló o se denegó"
 
 msgid "Uninstall Failed"
 msgstr "Error al desinstalar"
+
+msgid "Some files will bypass the Trash and cannot be restored."
+msgstr "Algunos archivos se eliminarán sin pasar por la papelera y no se podrán recuperar."

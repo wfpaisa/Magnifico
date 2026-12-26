@@ -3466,3 +3466,6 @@ msgstr "L’autorisation a été annulée ou refusée"
 
 msgid "Uninstall Failed"
 msgstr "Échec de la désinstallation"
+
+msgid "Some files will bypass the Trash and cannot be restored."
+msgstr "Certains fichiers seront supprimés sans passer par la corbeille et ne pourront pas être restaurés."

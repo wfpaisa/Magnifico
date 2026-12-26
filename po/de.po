@@ -3460,3 +3460,6 @@ msgstr "Die Autorisierung wurde abgebrochen oder verweigert"
 
 msgid "Uninstall Failed"
 msgstr "Deinstallation fehlgeschlagen"
+
+msgid "Some files will bypass the Trash and cannot be restored."
+msgstr "Einige Dateien werden ohne Papierkorb gelöscht und können nicht wiederhergestellt werden."
