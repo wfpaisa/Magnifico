@@ -100,6 +100,7 @@ mod imp {
         pub(super) about_page: RefCell<Option<super::super::about_page::AboutPage>>,
         pub shell: RefCell<Option<gtk4::Stack>>,
         pub cleaning: Cell<bool>,
+        pub updating: Cell<bool>,
         /// Cifras de eliminación para la vista general que llegaron mientras la pantalla
         /// de progreso la cubría; se aplican cuando la página vuelve a estar en pantalla
         /// para que las celdas vuelen desde donde está el usuario.
@@ -226,7 +227,29 @@ impl MainWindow {
         main_box.add_css_class("magnifico-window-layout");
 
         // === BARRA LATERAL ===
-        let sidebar_box = self.create_sidebar(&storage);
+        let badge = gtk4::Button::new();
+        let version = gtk4::Label::new(None);
+        let line = gtk4::Box::new(gtk4::Orientation::Horizontal, 9);
+        line.append(&gtk4::Image::from_icon_name(
+            "software-update-available-symbolic",
+        ));
+        let labels = gtk4::Box::new(gtk4::Orientation::Vertical, 2);
+        let title = gtk4::Label::new(Some("Actualización disponible"));
+        title.add_css_class("heading");
+        version.add_css_class("caption");
+        for label in [&title, &version] {
+            label.set_xalign(0.0);
+            label.set_ellipsize(gtk4::pango::EllipsizeMode::End);
+            label.set_max_width_chars(22);
+            labels.append(label);
+        }
+        labels.set_hexpand(true);
+        line.append(&labels);
+        line.append(&gtk4::Image::from_icon_name("go-next-symbolic"));
+        badge.set_child(Some(&line));
+        badge.add_css_class("pc-update-notice");
+        badge.set_visible(false);
+        let sidebar_box = self.create_sidebar(&storage, &badge);
         if let Some(summary) = &summary {
             for ((item, label), index) in self.imp().optional_sizes.borrow().iter().zip([6, 7]) {
                 label.set_text(&bytesize::ByteSize(summary.bytes[index]).to_string());
@@ -339,7 +362,18 @@ impl MainWindow {
             .uninstaller_page
             .replace(Some(applications_page.clone()));
         let storage_analyzer_page = StorageAnalyzerPage::new();
-        let settings_page = SettingsPage::new(storage.clone());
+        let settings_page = SettingsPage::new(
+            storage.clone(),
+            crate::updater::group(self, storage.clone(), badge.clone(), version),
+        );
+        let weak = self.downgrade();
+        let page = settings_page.downgrade();
+        badge.connect_clicked(move |_| {
+            if let (Some(window), Some(page)) = (weak.upgrade(), page.upgrade()) {
+                window.navigate_to_settings();
+                page.show_updates();
+            }
+        });
         let clean_store = self
             .imp()
             .clean_store
@@ -601,7 +635,7 @@ impl MainWindow {
 
     /// Construye la navegación y los indicadores laterales para acceder a las secciones de la
     /// aplicación.
-    fn create_sidebar(&self, _storage: &Arc<Storage>) -> gtk4::Box {
+    fn create_sidebar(&self, _storage: &Arc<Storage>, badge: &gtk4::Button) -> gtk4::Box {
         use crate::i18n::tr;
         self.imp().sidebar_spinners.borrow_mut().clear();
         let sidebar = gtk4::Box::new(gtk4::Orientation::Vertical, 8);
@@ -744,6 +778,7 @@ impl MainWindow {
         scroll.set_vexpand(true);
         scroll.set_child(Some(&list));
         sidebar.append(&scroll);
+        sidebar.append(badge);
         for (icon, text, action) in [
             (
                 "pc-preferences-system-symbolic",
@@ -1420,7 +1455,8 @@ impl MainWindow {
 
     /// Consulta si hay una operación activa para impedir que se solapen tareas incompatibles.
     pub fn operation_is_running(&self) -> bool {
-        self.imp().cleaning.get()
+        self.imp().updating.get()
+            || self.imp().cleaning.get()
             || self.imp().reviewing.get()
             || self.dashboard_operation_is_running()
             || self.storage_analyzer_operation_is_running()

@@ -138,6 +138,16 @@ if [[ $VERSION == "$CURRENT_VERSION" && $REPLACE_ASSETS -eq 0 ]]; then
     fi
 fi
 [[ $DRY_RUN -eq 0 ]] || exit 0
+MAGNIFICO_SIGNING_KEY="${MAGNIFICO_SIGNING_KEY:-}"
+if [[ -s data/update-public.pem ]]; then
+    MAGNIFICO_SIGNING_KEY="${MAGNIFICO_SIGNING_KEY:-$HOME/.config/magnifico-release/ed25519.pem}"
+    if [[ ! -f $MAGNIFICO_SIGNING_KEY ]]; then
+        [[ $UPLOAD == 0 ]] || fail "Missing release signing key"
+        MAGNIFICO_SIGNING_KEY=""
+    fi
+elif [[ $UPLOAD == 1 ]]; then
+    fail "Run bash scripts/setup-update-signing.sh before publishing."
+fi
 if [[ $RECOMMENDED -eq 1 ]]; then
     confirm "Changes since $BASE_TAG: bump patch to $VERSION?" || { echo "Aborted."; exit 0; }
 fi
@@ -248,6 +258,14 @@ tar -C build/tarball -czf "${OUT}/${NAME}.tar.gz" "$NAME"
 step "Collecting assets"
 cp dist/rpm/*"${VERSION}"*.rpm dist/deb/*"${VERSION}"*.deb dist/appimage/*"${VERSION}"*.AppImage "$OUT/"
 (cd "$OUT" && sha256sum -- * | grep -v ' SHA256SUMS$' > SHA256SUMS)
+if [[ -n ${MAGNIFICO_SIGNING_KEY:-} ]]; then
+    openssl pkeyutl -sign -rawin -inkey "$MAGNIFICO_SIGNING_KEY" -in "$OUT/SHA256SUMS" -out "$OUT/SHA256SUMS.sig"
+    openssl pkeyutl -verify -pubin -inkey data/update-public.pem -rawin -in "$OUT/SHA256SUMS" -sigfile "$OUT/SHA256SUMS.sig"
+elif [[ -s data/update-public.pem && $UPLOAD == 1 ]]; then
+    fail "Set MAGNIFICO_SIGNING_KEY to sign updates."
+else
+    echo "Unsigned build: in-app installation unavailable." >&2
+fi
 ls -lh "$OUT"
 
 if [[ $UPLOAD -eq 0 ]]; then

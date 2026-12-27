@@ -1488,3 +1488,14 @@ button.pc-clean-go:disabled .pc-clean-bolt {
     animation: none;
     opacity: 0.72;
 }
+
+button.pc-update-notice {
+    color: @accent_color;
+    background: alpha(@accent_bg_color, 0.12);
+    border: none;
+    border-radius: 10px;
+    box-shadow: none;
+    padding: 10px 8px;
+}
+button.pc-update-notice:hover { background: alpha(@accent_bg_color, 0.20); }
+button.pc-update-notice:active { background: alpha(@accent_bg_color, 0.28); }

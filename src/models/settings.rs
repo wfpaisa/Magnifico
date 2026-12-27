@@ -4,6 +4,14 @@ use std::path::PathBuf;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AppSettings {
+    #[serde(default = "default_true")]
+    pub automatic_updates: bool,
+    #[serde(default)]
+    pub download_updates: bool,
+    #[serde(default)]
+    pub update_checked: i64,
+    #[serde(default)]
+    pub update_version: Option<String>,
     pub last_cleanup: Option<DateTime<Utc>>,
     #[serde(default)]
     pub scheduled_cleanup_enabled: bool,
@@ -332,6 +340,10 @@ impl Default for AppSettings {
     /// referencia en las preferencias.
     fn default() -> Self {
         Self {
+            automatic_updates: true,
+            download_updates: false,
+            update_checked: 0,
+            update_version: None,
             last_cleanup: None,
             scheduled_cleanup_enabled: false,
             scheduled_cleanup_day: ScheduleDay::EveryDay,

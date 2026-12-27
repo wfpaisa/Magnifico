@@ -48,19 +48,26 @@ glib::wrapper! {
 impl SettingsPage {
     /// Inicializa el estado y las dependencias de este componente para gestionar la
     /// configuración de preferencias.
-    pub fn new(storage: Arc<Storage>) -> Self {
+    pub fn new(storage: Arc<Storage>, updates: adw::PreferencesGroup) -> Self {
         let page: Self = glib::Object::builder()
             .property("orientation", gtk4::Orientation::Vertical)
             .property("spacing", 0)
             .build();
 
         page.imp().storage.replace(Some(storage));
-        page.setup_ui();
+        page.setup_ui(updates);
         page
     }
 
+    /// Vuelve al inicio aunque el usuario haya dejado Ajustes desplazado.
+    pub fn show_updates(&self) {
+        if let Some(scroll) = self.first_child().and_downcast::<gtk4::ScrolledWindow>() {
+            scroll.vadjustment().set_value(0.0);
+        }
+    }
+
     /// Construye los controles y conecta sus acciones para que la página pueda usarse.
-    fn setup_ui(&self) {
+    fn setup_ui(&self, updates: adw::PreferencesGroup) {
         let scrolled = gtk4::ScrolledWindow::builder()
             .vexpand(true)
             .hexpand(true)
@@ -83,6 +90,7 @@ impl SettingsPage {
         title.add_css_class("pc-page-title");
         title.set_xalign(0.0);
         content.append(&title);
+        content.append(&updates);
 
         let general_group = self.create_general_settings();
         content.append(&general_group);

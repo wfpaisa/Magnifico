@@ -8,6 +8,7 @@ mod storage;
 mod theme;
 mod tray;
 mod ui;
+mod updater;
 
 use once_cell::sync::Lazy;
 use tokio::runtime::Runtime;

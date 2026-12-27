@@ -185,3 +185,15 @@ Please use [GitHub Issues](https://github.com/wfpaisa/Magnifico/issues) to repor
 ## License
 
 Magnífico is released under the [MIT License](LICENSE).
+
+## In-app updates
+
+Settings checks the latest stable GitHub release daily. Automatic downloads are optional and kept only for the current session. Installation requires confirmation. Quit and reopen Magnífico after installing. Updates use curl, OpenSSL 3, Bash and GNU coreutils on x86_64 Linux. System installs also need pkexec and the original package manager. Tarball installs update the executable only. User installations and AppImages keep the old executable alongside the new one with a .previous suffix. Use pacman for Arch packages and rebuild development checkouts manually.
+
+To test without installing, run `MAGNIFICO_SIM=1 MAGNIFICO_UPDATE_SIM=available cargo run` and open Settings. Other scenarios include latest, offline, slow, corrupt, error and success. Run `bash scripts/tests/update.sh` to test verification with disposable keys.
+
+### Release signing
+
+Before the first signed release, the maintainer runs `bash scripts/setup-update-signing.sh` once and commits the resulting public key in `data/update-public.pem`. Back up the encrypted private key at `~/.config/magnifico-release/ed25519.pem` and keep the passphrase separately. Never commit the private key. For a different signing location outside the repository, set MAGNIFICO_SIGNING_KEY to the private key path.
+
+The release script signs SHA256SUMS and verifies SHA256SUMS.sig before upload. Keep using the same key for subsequent releases. Existing builds without the public key require one manual installation of a signed build. The next release can then be installed from Settings.
