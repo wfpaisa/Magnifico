@@ -72,6 +72,15 @@ proposed() { grep -q "^Proposed version: $1$" "$TEST_DIR/output"; }
 reset_fixture
 LOCAL_TAG=0 REMOTE=0
 run 0 --dry-run; proposed 1.0.1
+# La etiqueta existe sólo en origin y el árbol está limpio.
+REMOTE=1 HEAD_SHA=new
+run 0 --dry-run; proposed 1.0.2
+run 0 --dry-run --replace-assets; proposed 1.0.1
+run 1 --dry-run --bump none
+REMOTE=annotated
+run 0 --dry-run; proposed 1.0.2
+HEAD_SHA=base
+run 0 --dry-run; proposed 1.0.1
 LOCAL_TAG=1 REMOTE=1
 run 0 --dry-run; proposed 1.0.1
 FAKE_COMMITS=2 HEAD_SHA=new
@@ -88,7 +97,8 @@ run 0 --dry-run --bump none; proposed 1.0.1
 REMOTE_SHA=other
 run 1 --dry-run --bump none
 REMOTE=collision FAKE_COMMITS=1 HEAD_SHA=new
-run 1 --dry-run
+run 0 --dry-run; proposed 1.0.3
+run 1 --dry-run --bump patch
 REMOTE=error
 run 0 --dry-run; proposed 1.0.2
 run 1 --no-upload --yes

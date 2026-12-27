@@ -19,8 +19,8 @@ Usage: scripts/release.sh [options]
   --notes FILE                  Release notes (default: RELEASE_NOTES.md or GitHub notes)
   --help, -h                    Show this help
 
-An untagged version is released as is. Changes since an existing tag recommend
-patch; an unchanged tag keeps its version and asks before replacing assets.
+A version absent locally and on origin is released as is. Changes since a
+local or remote tag select the next available patch; an unchanged tag keeps its version and asks before replacing assets.
 Version changes update Cargo.toml, Cargo.lock, PKGBUILD and AppStream metadata,
 then create a Release X.Y.Z commit. Including pending code requires confirmation.
 HELP
@@ -105,7 +105,10 @@ if [[ $REMOTE_KNOWN -eq 1 ]]; then
 fi
 VERSION="$CURRENT_VERSION"
 RECOMMENDED=0
-if [[ -z "$BUMP" && -z "$EXACT_VERSION" && $TAG_EXISTS -eq 1 && ( $COMMITS -gt 0 || $DIRTY -eq 1 ) ]]; then
+# Un clon sin etiquetas locales también debe respetar la versión publicada.
+if [[ -z "$BUMP" && -z "$EXACT_VERSION" && $REPLACE_ASSETS -eq 0 &&
+      ( ( $TAG_EXISTS -eq 1 && ( $COMMITS -gt 0 || $DIRTY -eq 1 ) ) ||
+        ( $REMOTE_BASE == yes && ( $REMOTE_COMMIT != "$HEAD_COMMIT" || $DIRTY -eq 1 ) ) ) ]]; then
     BUMP=patch
     RECOMMENDED=1
 fi
@@ -118,12 +121,19 @@ elif [[ -n "$BUMP" && "$BUMP" != none ]]; then
         minor) MINOR=$((MINOR + 1)); PATCH=0 ;;
         major) MAJOR=$((MAJOR + 1)); MINOR=0; PATCH=0 ;;
     esac
+    # Sólo la selección automática puede saltar versiones ya ocupadas.
+    if [[ $RECOMMENDED -eq 1 ]]; then
+        while git show-ref --verify --quiet "refs/tags/v$MAJOR.$MINOR.$PATCH" ||
+              remote_has_tag "v$MAJOR.$MINOR.$PATCH"; do
+            PATCH=$((PATCH + 1))
+        done
+    fi
     VERSION="$MAJOR.$MINOR.$PATCH"
 fi
 TAG="v${VERSION}"
 printf 'Current version: %s\nLocal tag: %s\nCommits since tag: %s\nDirty tree: %s\nTag on origin: %s\nProposed version: %s\n' \
     "$CURRENT_VERSION" "$TAG_EXISTS" "$COMMITS" "$DIRTY" "$REMOTE_BASE" "$VERSION"
-if [[ $TAG_EXISTS -eq 1 && $COMMITS -eq 0 && $DIRTY -eq 0 ]]; then
+if [[ $VERSION == "$CURRENT_VERSION" && $TAG_EXISTS -eq 1 && $COMMITS -eq 0 && $DIRTY -eq 0 ]]; then
     echo "No changes since $BASE_TAG; keeping the version unless explicitly overridden."
 fi
 if [[ $VERSION != "$CURRENT_VERSION" ]] && { git show-ref --verify --quiet "refs/tags/$TAG" || remote_has_tag "$TAG"; }; then
