@@ -133,34 +133,42 @@ impl ScanResult {
     /// Combina resultados, conserva la cancelación y evita duplicar rutas o sus tamaños para
     /// mantener los totales coherentes.
     pub fn merge(&mut self, other: ScanResult) {
+        self.merge_many(std::iter::once(other));
+    }
+
+    /// Conserva los índices de rutas entre grupos para evitar reconstruirlos por cada caché.
+    pub(crate) fn merge_many(&mut self, scans: impl IntoIterator<Item = ScanResult>) {
         let mut seen_files: std::collections::HashSet<PathBuf> =
             self.files.iter().map(|entry| entry.path.clone()).collect();
-        for file in other.files {
-            if seen_files.insert(file.path.clone()) {
-                self.add_file(file);
-            }
-        }
-
         let mut seen_directories: std::collections::HashSet<PathBuf> = self
             .directories
             .iter()
             .map(|entry| entry.path.clone())
             .collect();
-        for directory in other.directories {
-            if seen_directories.insert(directory.path.clone()) {
-                self.add_directory(directory);
+        let mut seen_whole: HashSet<_> = self.whole_dirs.iter().cloned().collect();
+        for other in scans {
+            for file in other.files {
+                if seen_files.insert(file.path.clone()) {
+                    self.add_file(file);
+                }
             }
-        }
-        self.unit_dirs.extend(other.unit_dirs);
-        for dir in other.whole_dirs {
-            if crate::services::disk_scope::includes(&dir) && !self.whole_dirs.contains(&dir) {
-                self.whole_dirs.push(dir);
+
+            for directory in other.directories {
+                if seen_directories.insert(directory.path.clone()) {
+                    self.add_directory(directory);
+                }
             }
+            self.unit_dirs.extend(other.unit_dirs);
+            for dir in other.whole_dirs {
+                if crate::services::disk_scope::includes(&dir) && seen_whole.insert(dir.clone()) {
+                    self.whole_dirs.push(dir);
+                }
+            }
+            self.skipped.extend(other.skipped);
+            self.security_violations.extend(other.security_violations);
+            self.errors.extend(other.errors);
+            self.cancelled |= other.cancelled;
         }
-        self.skipped.extend(other.skipped);
-        self.security_violations.extend(other.security_violations);
-        self.errors.extend(other.errors);
-        self.cancelled |= other.cancelled;
     }
 
     /// Comprueba si hubo rechazos de seguridad para adaptar la revisión del resultado.
@@ -350,6 +358,28 @@ impl CleanResult {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn batch_merge_counts_shared_paths_once_across_groups() {
+        let mut merged = ScanResult::new();
+        merged.merge_many((0..100).map(|n| {
+            let mut group = ScanResult::new();
+            group.add_file(FileEntry::new("/tmp/shared".into(), 5, false, false));
+            group.add_file(FileEntry::new(
+                format!("/tmp/item-{n}").into(),
+                2,
+                false,
+                false,
+            ));
+            group.whole_dirs.push("/tmp/common-dir".into());
+            group.cancelled = n == 10;
+            group
+        }));
+        assert_eq!(merged.file_count, 101);
+        assert_eq!(merged.total_size, 205);
+        assert_eq!(merged.whole_dirs.len(), 1);
+        assert!(merged.cancelled);
+    }
 
     /// Verifica que combinar resultados no duplica rutas ni sus tamaños.
     #[test]

@@ -20,6 +20,7 @@ pub mod scan_jobs;
 mod scanner;
 mod secure_delete;
 mod security;
+pub mod simulation;
 mod storage_analyzer;
 pub mod system_preview;
 pub mod trash_store;

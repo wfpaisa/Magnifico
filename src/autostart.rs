@@ -19,6 +19,9 @@ fn is_enabled_in_home(home: &Path) -> bool {
 /// Activa o desactiva el arranque automático en la carpeta del usuario y propaga los errores de
 /// escritura.
 pub fn set_enabled(enabled: bool) -> io::Result<()> {
+    if crate::services::simulation::active() {
+        return Ok(());
+    }
     let home = dirs::home_dir().ok_or_else(|| {
         io::Error::new(
             io::ErrorKind::NotFound,

@@ -1346,7 +1346,7 @@ impl StorageAnalyzerPage {
         let page = self.clone();
         glib::spawn_future_local(async move {
             let received = receiver.recv().await;
-            screen.close();
+            screen.close().await;
             let Ok(mut result) = received else {
                 page.set_operation_running(false);
                 page.set_controls_for_operation(false, "Scan Again");

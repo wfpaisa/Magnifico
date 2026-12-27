@@ -170,15 +170,20 @@ fn build(
     selectable: bool,
     response: impl FnOnce(Option<(Vec<usize>, bool)>) + 'static,
 ) {
+    let title = if crate::services::simulation::active() {
+        format!("Simulación · {}", tr(title))
+    } else {
+        tr(title)
+    };
     let dialog = adw::Dialog::builder()
         .content_width(680)
-        .title(tr(title))
+        .title(&title)
         .build();
     dialog.add_css_class("magnifico-dialog");
     crate::theme::sync_runtime_classes(&dialog);
     let content = gtk4::Box::new(gtk4::Orientation::Vertical, 0);
     let header = adw::HeaderBar::new();
-    header.set_title_widget(Some(&gtk4::Label::new(Some(&tr(title)))));
+    header.set_title_widget(Some(&gtk4::Label::new(Some(&title))));
     content.append(&header);
     let count = items.len();
     // Resumen sobre la lista: qué se eliminará y cómo se elimina.

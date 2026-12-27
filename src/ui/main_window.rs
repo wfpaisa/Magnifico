@@ -32,7 +32,7 @@ impl NavItem {
         match self {
             Self::Dashboard => "pc-view-grid-symbolic",
             Self::Browsers => "pc-drive-harddisk-symbolic",
-            Self::Applications => "pc-user-trash-symbolic",
+            Self::Applications => "pc-view-grid-symbolic",
             Self::StorageAnalyzer => "pc-drive-harddisk-symbolic",
             Self::LargeFiles => "pc-edit-find-symbolic",
             Self::SystemCleanup => "pc-computer-symbolic",
@@ -208,7 +208,9 @@ impl MainWindow {
 
     /// Construye los controles y conecta sus acciones para que la página pueda usarse.
     fn setup_ui(&self) {
+        super::selection_bus::reset();
         self.imp().clean_pages.borrow_mut().clear();
+        self.imp().review_item_pages.borrow_mut().clear();
         let storage = self.imp().storage.borrow().as_ref().unwrap().clone();
 
         let summary = crate::services::scan_cache::snapshot();
@@ -304,8 +306,23 @@ impl MainWindow {
         content_stack.set_transition_type(gtk4::StackTransitionType::Crossfade);
         content_stack.set_transition_duration(theme::transition_duration(self, 200));
         content_stack.set_hexpand(true);
-        content_stack.add_css_class("view");
-        content_stack.add_css_class("magnifico-view");
+        // La cabecera y el contenido comparten el mismo tinte uniforme, incluso al
+        // cambiar el alto de la ventana o mostrar la bandeja de selección.
+        let surface = content_box.downgrade();
+        let previous = RefCell::new(None::<String>);
+        content_stack.connect_visible_child_name_notify(move |stack| {
+            let Some(surface) = surface.upgrade() else {
+                return;
+            };
+            if let Some(class) = previous.take() {
+                surface.remove_css_class(&class);
+            }
+            if let Some(name) = stack.visible_child_name() {
+                let class = format!("page-{name}");
+                surface.add_css_class(&class);
+                previous.replace(Some(class));
+            }
+        });
 
         // Crear las páginas
         let dashboard_page = DashboardPage::new(storage.clone());
@@ -374,10 +391,13 @@ impl MainWindow {
                         label.set_text(&bytesize::ByteSize(bytes).to_string());
                     }
                     if let Some(label) = window.imp().trash_label.borrow().as_ref() {
-                        label.set_text(&crate::i18n::tr_args(
-                            "{size} in Trash",
-                            &[("{size}", &bytesize::ByteSize(trash).to_string())],
-                        ));
+                        let size = bytesize::ByteSize(trash).to_string();
+                        if crate::services::simulation::active() && label.text().as_str() == size {
+                            // El recuento puede cambiar aunque el tamaño redondeado sea idéntico.
+                            label.notify("label");
+                        } else {
+                            label.set_text(&size);
+                        }
                     }
                 }
             },
@@ -476,10 +496,45 @@ impl MainWindow {
         controls.set_hexpand(true);
         let drag = gtk4::WindowHandle::new();
         drag.add_css_class("pc-content-bar");
-        drag.set_child(Some(&controls));
+        if crate::services::simulation::active() {
+            let bar = gtk4::Box::new(gtk4::Orientation::Horizontal, 8);
+            let badge = gtk4::Label::new(Some("Simulación · Sin borrado real"));
+            badge.add_css_class("heading");
+            badge.add_css_class("warning");
+            badge.set_margin_start(18);
+            bar.append(&badge);
+            let mode = gtk4::DropDown::from_strings(&["Normal", "Rápida", "Lenta", "Error"]);
+            mode.set_selected(crate::services::simulation::profile());
+            mode.connect_selected_notify(|mode| {
+                crate::services::simulation::set_profile(mode.selected())
+            });
+            bar.append(&mode);
+            let reset = gtk4::Button::with_label("Restablecer");
+            let weak = self.downgrade();
+            reset.connect_clicked(move |_| {
+                let Some(window) = weak.upgrade() else {
+                    return;
+                };
+                if window.operation_is_running() {
+                    window.show_operation_running_dialog();
+                    return;
+                }
+                crate::services::trash_store::reset_virtual();
+                window.imp().clean_store.take();
+                window.imp().review_store.take();
+                window.setup_ui();
+                window.sync_theme_preferences();
+            });
+            bar.append(&reset);
+            bar.append(&controls);
+            drag.set_child(Some(&bar));
+        } else {
+            drag.set_child(Some(&controls));
+        }
         content_box.append(&drag);
         content_stack.set_vexpand(true);
         content_box.append(&content_stack);
+        content_box.append(&self.selection_tray());
 
         // Ensamblar la distribución principal
         main_box.append(&sidebar_box);
@@ -633,6 +688,7 @@ impl MainWindow {
                 } else if let Some(summary) = self.imp().summary.borrow().as_ref() {
                     size.set_text(&bytesize::ByteSize(summary.bytes[cached_index]).to_string());
                 }
+                size.set_visible(false);
                 content.append(&size);
                 let spinner = super::cleanup_fx::Spinner::new(12);
                 spinner.widget().set_tooltip_text(Some(&tr("Refreshing…")));
@@ -708,7 +764,7 @@ impl MainWindow {
             }
             sidebar.append(&button);
         }
-        let label = gtk4::Label::new(Some(&crate::i18n::tr("Trash…")));
+        let label = gtk4::Label::new(Some("…"));
         let trash = super::trash_popover::button(&label);
         sidebar.append(&trash);
         self.imp().trash_label.replace(Some(label));
@@ -915,6 +971,11 @@ impl MainWindow {
         }
     }
 
+    pub(super) fn cleanup_surface(&self) -> Option<(gtk4::Overlay, super::overview_grid::Grid)> {
+        let grid = self.imp().overview_page.borrow().as_ref()?.visible_grid()?;
+        Some((self.content()?.downcast().ok()?, grid))
+    }
+
     /// Marca el inicio de limpieza para coordinar la navegación y sus efectos visuales.
     pub fn begin_cleaning(&self) {
         self.imp().cleaning.set(true);
@@ -933,14 +994,9 @@ impl MainWindow {
         // Quedarse en la página en la que estaba el usuario; en cuanto vuelva a estar
         // en pantalla, el mapa de la propia categoría envía sus celdas a la papelera.
         if let Some(update) = self.imp().pending_overview.borrow_mut().take() {
-            let weak = self.downgrade();
-            glib::timeout_add_local_once(std::time::Duration::from_millis(150), move || {
-                if let Some(window) = weak.upgrade() {
-                    if let Some(overview) = window.imp().overview_page.borrow().as_ref() {
-                        overview.apply_removed(&update);
-                    }
-                }
-            });
+            if let Some(overview) = self.imp().overview_page.borrow().as_ref() {
+                overview.apply_removed(&update);
+            }
         }
     }
 
@@ -1129,6 +1185,185 @@ impl MainWindow {
         }
     }
 
+    /// Agrupa las cachés en una sola revisión sin mezclar desinstalaciones ni
+    /// archivos personales con los objetivos del limpiador.
+    fn review_selected_cleanup(&self) {
+        if self.operation_is_running() {
+            self.show_operation_running_dialog();
+            return;
+        }
+        let Some(store) = self.imp().clean_store.borrow().clone() else {
+            return;
+        };
+        if store.busy() {
+            self.show_operation_running_dialog();
+            return;
+        }
+        let Some(storage) = self.storage() else {
+            return;
+        };
+        let items = self
+            .imp()
+            .clean_pages
+            .borrow()
+            .iter()
+            .enumerate()
+            .filter(|(index, _)| super::selection_bus::state(*index).0 > 0)
+            .flat_map(|(_, page)| page.selection())
+            .collect();
+        self.imp().reviewing.set(true);
+        let window = self.clone();
+        super::clean_workflow::confirm(self, storage, store, items, move || {
+            window.imp().reviewing.set(false)
+        });
+    }
+
+    /// Mantiene una bandeja accesible al navegar. Cada grupo conserva su diálogo
+    /// de confirmación y su política de eliminación.
+    fn selection_tray(&self) -> gtk4::Box {
+        use super::selection_bus as bus;
+        use crate::i18n::tr;
+        let bar = gtk4::Box::new(gtk4::Orientation::Horizontal, 10);
+        bar.add_css_class("pc-selection-tray");
+        let summary = gtk4::Label::new(None);
+        summary.set_hexpand(true);
+        summary.set_xalign(0.0);
+        summary.set_ellipsize(gtk4::pango::EllipsizeMode::End);
+        bar.append(&summary);
+        let clear = gtk4::Button::with_label(&tr("Deselect all"));
+        clear.add_css_class("flat");
+        let weak = self.downgrade();
+        clear.connect_clicked(move |_| {
+            if let Some(window) = weak.upgrade() {
+                if window.operation_is_running() {
+                    return;
+                }
+                let imp = window.imp();
+                for page in imp.clean_pages.borrow().iter() {
+                    page.clear_selection();
+                }
+                for page in imp.review_item_pages.borrow().iter() {
+                    page.clear_selection();
+                }
+                if let Some(page) = imp.large_files_page.borrow().as_ref() {
+                    page.clear_selection();
+                }
+                if let Some(page) = imp.uninstaller_page.borrow().as_ref() {
+                    page.clear_selection();
+                }
+            }
+        });
+        bar.append(&clear);
+        let menu = gtk4::MenuButton::new();
+        menu.set_label(&tr("Review selection"));
+        menu.set_direction(gtk4::ArrowType::Up);
+        let popover = gtk4::Popover::new();
+        let list = gtk4::Box::new(gtk4::Orientation::Vertical, 6);
+        popover.set_child(Some(&list));
+        menu.set_popover(Some(&popover));
+        bar.append(&menu);
+        let weak = self.downgrade();
+        popover.connect_show(move |popover| {
+            while let Some(child) = list.first_child() {
+                list.remove(&child);
+            }
+            for (id, item) in SECTIONS.iter().enumerate() {
+                let bytes = bus::state(id).0;
+                if bytes == 0 {
+                    continue;
+                }
+                let title = if id == 5 { "Leftovers" } else { item.title() };
+                let button = gtk4::Button::with_label(&format!(
+                    "{} · {}",
+                    tr(title),
+                    super::review_widgets::size(bytes)
+                ));
+                let weak = weak.clone();
+                let pop = popover.downgrade();
+                button.connect_clicked(move |_| {
+                    if let Some(pop) = pop.upgrade() {
+                        pop.popdown();
+                    }
+                    if let Some(window) = weak.upgrade() {
+                        if window.operation_is_running() {
+                            window.show_operation_running_dialog();
+                            return;
+                        }
+                        window.navigate_to_page(if id == 5 {
+                            "applications-leftovers"
+                        } else {
+                            item.stack_name()
+                        });
+                    }
+                });
+                list.append(&button);
+            }
+            if (0..3).any(|i| bus::state(i).0 > 0) {
+                let button = gtk4::Button::with_label(&tr("Review cleanup"));
+                button.add_css_class("suggested-action");
+                let weak = weak.clone();
+                let pop = popover.downgrade();
+                button.connect_clicked(move |_| {
+                    if let Some(pop) = pop.upgrade() {
+                        pop.popdown();
+                    }
+                    if let Some(window) = weak.upgrade() {
+                        window.review_selected_cleanup();
+                    }
+                });
+                list.append(&button);
+            }
+        });
+        const SECTIONS: [NavItem; 8] = [
+            NavItem::Browsers,
+            NavItem::UserSystem,
+            NavItem::SystemCleanup,
+            NavItem::LargeFiles,
+            NavItem::Applications,
+            NavItem::Applications,
+            NavItem::AiModels,
+            NavItem::Games,
+        ];
+        let weak = bar.downgrade();
+        let refresh = move |_: usize| {
+            let Some(bar) = weak.upgrade() else {
+                return;
+            };
+            let active: Vec<_> = (0..8).filter(|&i| bus::state(i).0 > 0).collect();
+            bar.set_visible(!active.is_empty());
+            // No sumar categorías que pueden contener el mismo archivo.
+            if let [i] = active.as_slice() {
+                summary.set_text(&format!(
+                    "{} · {}",
+                    tr(if *i == 5 {
+                        "Leftovers"
+                    } else {
+                        SECTIONS[*i].title()
+                    }),
+                    super::review_widgets::size(bus::state(*i).0)
+                ));
+            } else {
+                summary.set_text(&crate::i18n::tr_args(
+                    "{count} sections selected",
+                    &[("{count}", &active.len().to_string())],
+                ));
+            }
+        };
+        refresh(0);
+        bus::subscribe(refresh);
+        bar
+    }
+
+    /// La acción mantiene el estado del botón aunque el mapa reconstruya la cabecera.
+    pub(super) fn set_preparing_cleanup(&self, preparing: bool) {
+        if let Some(action) = self
+            .lookup_action("review-cleanup")
+            .and_downcast::<gio::SimpleAction>()
+        {
+            action.set_enabled(!preparing);
+        }
+    }
+
     /// Abre la revisión de objetivos para que el usuario decida qué se limpiará.
     fn review_cleanup(&self) {
         if self.operation_is_running() || self.imp().reviewing.get() {
@@ -1141,6 +1376,7 @@ impl MainWindow {
             return;
         };
         self.imp().reviewing.set(true);
+        self.set_preparing_cleanup(true);
         store.request_all(false);
         let window = self.clone();
         glib::spawn_future_local(async move {
@@ -1168,6 +1404,9 @@ impl MainWindow {
     /// Intenta ejecutar una limpieza programada mediante el controlador y comunica si pudo
     /// iniciarse.
     pub fn request_scheduled_clean(&self) -> bool {
+        if crate::services::simulation::active() {
+            return false;
+        }
         if self.operation_is_running() {
             return false;
         }

@@ -87,6 +87,40 @@ impl LargeInventory {
             .collect()
     }
 
+    /// Si desapareció o cambió la copia reservada, omite su grupo antes de borrar.
+    /// Solo se ejecuta en el hilo de trabajo.
+    pub fn unprotected_copies(&self, keep: &HashSet<PathBuf>) -> HashSet<PathBuf> {
+        let valid: HashSet<_> = self
+            .files
+            .iter()
+            .filter(|f| keep.contains(&f.path) && f.unchanged())
+            .map(|f| &f.path)
+            .collect();
+        self.groups
+            .iter()
+            .filter(|group| !group.iter().any(|path| valid.contains(path)))
+            .flatten()
+            .cloned()
+            .collect()
+    }
+
+    /// Respeta la carpeta elegida y reserva siempre una ruta por grupo.
+    pub fn preferred_copies(&self, folder: Option<&std::path::Path>) -> HashSet<PathBuf> {
+        let Some(folder) = folder else {
+            return self.keep_copies();
+        };
+        self.groups
+            .iter()
+            .filter_map(|paths| {
+                paths
+                    .iter()
+                    .find(|path| path.parent() == Some(folder))
+                    .or_else(|| paths.first())
+                    .cloned()
+            })
+            .collect()
+    }
+
     /// Obtiene el espacio contabilizado para alimentar los resúmenes del inventario.
     pub fn bytes(&self) -> u64 {
         self.files.iter().map(|f| f.size).sum()
@@ -1188,6 +1222,51 @@ mod tests {
                 })
             })
             .unwrap();
+    }
+
+    #[test]
+    fn preferred_folder_preserves_one_copy_even_outside_the_filter() {
+        let inventory = LargeInventory {
+            groups: vec![
+                vec!["/a/1".into(), "/b/1".into()],
+                vec!["/a/2".into(), "/c/2".into()],
+            ],
+            ..Default::default()
+        };
+        assert_eq!(
+            inventory.unprotected_copies(&inventory.keep_copies()).len(),
+            4
+        );
+        assert_eq!(
+            inventory.preferred_copies(Some(std::path::Path::new("/b"))),
+            HashSet::from([PathBuf::from("/b/1"), PathBuf::from("/a/2")])
+        );
+    }
+
+    #[test]
+    fn changed_keeper_blocks_only_its_duplicate_group() {
+        let dir = tempfile::tempdir().unwrap();
+        for (name, body) in [("a", "111"), ("b", "111"), ("c", "222"), ("d", "222")] {
+            std::fs::write(dir.path().join(name), body).unwrap();
+        }
+        let (files, groups) =
+            services::scan_large(dir.path(), 1, &Default::default(), &AtomicBool::new(false));
+        let inv = LargeInventory {
+            files,
+            groups: groups
+                .into_iter()
+                .map(|g| g.files.into_iter().map(|f| f.path).collect())
+                .collect(),
+            ..Default::default()
+        };
+        let keep = inv.keep_copies();
+        assert_eq!(keep.len(), 2);
+        assert!(inv.unprotected_copies(&keep).is_empty());
+        std::fs::write(&inv.groups[0][0], "modified").unwrap();
+        assert_eq!(
+            inv.unprotected_copies(&keep),
+            inv.groups[0].iter().cloned().collect()
+        );
     }
 
     #[test]

@@ -51,6 +51,7 @@ struct Inner {
     widget: gtk4::Box,
     loader: super::scan_loading::ScanLoading,
     subtitle: gtk4::Label,
+    amount: gtk4::Label,
     scan: gtk4::Button,
     delete: gtk4::Button,
     search: gtk4::SearchEntry,
@@ -78,7 +79,13 @@ impl ReviewItemsPage {
         let actions = gtk4::Box::new(gtk4::Orientation::Horizontal, 8);
         actions.append(&scan);
         actions.append(&delete);
-        widget.append(&widgets::page_header(spec.title, &subtitle, &actions));
+        let header = widgets::page_header(spec.title, &subtitle, &actions);
+        header.prepend(&widgets::icon_tile(spec.color, spec.icon));
+        widget.append(&header);
+        let amount = gtk4::Label::new(None);
+        amount.set_xalign(0.0);
+        amount.add_css_class("pc-reclaim");
+        widget.append(&amount);
         let selection = gtk4::Box::new(gtk4::Orientation::Horizontal, 8);
         let select = gtk4::CheckButton::with_label(&tr("Select All"));
         let search = review::search("Search");
@@ -99,6 +106,7 @@ impl ReviewItemsPage {
             widget,
             loader,
             subtitle,
+            amount,
             scan,
             delete,
             search,
@@ -340,9 +348,14 @@ impl ReviewItemsPage {
         let picture = gtk4::Picture::for_paintable(&texture);
         picture.set_can_shrink(true);
         picture.set_content_fit(gtk4::ContentFit::Cover);
-        picture.set_size_request(34, 34);
+        let (width, height) = if matches!(self.0.spec.kind, Kind::Games) {
+            (76, 48)
+        } else {
+            (38, 38)
+        };
+        picture.set_size_request(width, height);
         let frame = gtk4::Box::new(gtk4::Orientation::Horizontal, 0);
-        frame.set_size_request(34, 34);
+        frame.set_size_request(width, height);
         frame.set_valign(gtk4::Align::Center);
         frame.add_css_class("pc-file-thumbnail");
         frame.set_overflow(gtk4::Overflow::Hidden);
@@ -384,20 +397,31 @@ impl ReviewItemsPage {
         p.select
             .set_inconsistent(count > 0 && count < visible.len());
         p.syncing.set(false);
-        if busy {
+        p.amount.set_visible(!p.store.loading(p.spec.kind));
+        if p.store.loading(p.spec.kind) {
             p.subtitle.set_text(&tr("Scanning…"));
         } else {
             p.subtitle.set_text(&tr_args(
-                "{count} items · {size} to review",
-                &[
-                    ("{count}", &format_count(visible.len())),
-                    (
-                        "{size}",
-                        &review::size(visible.iter().map(|i| i.bytes).sum()),
-                    ),
-                ],
+                if matches!(p.spec.kind, Kind::Games) {
+                    "{count} games"
+                } else {
+                    "{count} models"
+                },
+                &[("{count}", &format_count(visible.len()))],
             ));
+            p.amount
+                .set_text(&review::size(visible.iter().map(|i| i.bytes).sum()));
         }
+    }
+
+    /// Vacía la selección local cuando se limpia la bandeja compartida.
+    pub(super) fn clear_selection(&self) {
+        self.0.selected.borrow_mut().clear();
+        self.0.dirty.set(true);
+        if self.0.widget.is_mapped() {
+            self.render_rows();
+        }
+        self.update();
     }
 
     /// Presenta la confirmación de la selección antes de iniciar la operación solicitada.
@@ -461,7 +485,7 @@ impl ReviewItemsPage {
                 p.update();
                 let progress = Arc::new(crate::services::CleanProgress::default());
                 let parent = p.0.widget.root().and_downcast::<gtk4::Window>();
-                let screen = super::clean_progress::CleanProgressWindow::show(
+                let mut screen = super::clean_progress::CleanProgressWindow::show(
                     parent.as_ref(),
                     items.iter().map(|i| i.bytes).sum(),
                     items.iter().map(|i| i.targets.len()).sum(),
@@ -474,9 +498,15 @@ impl ReviewItemsPage {
                 let p = p.clone();
                 glib::spawn_future_local(async move {
                     let received = rx.recv().await;
-                    screen.close();
+                    screen.work_finished();
+                    let mut screen = Some(screen);
                     if let Ok(mut result) = received {
-                        review::retry_without_trash(&p.0.widget, &mut result).await;
+                        if !result.no_space.is_empty() {
+                            if let Some(active) = screen.take() {
+                                active.close().await;
+                            }
+                            review::retry_without_trash(&p.0.widget, &mut result).await;
+                        }
                         let mut text = review::removed_line(&result);
                         let moved: Vec<_> =
                             result.moved.iter().map(|(path, _)| path.clone()).collect();
@@ -488,7 +518,13 @@ impl ReviewItemsPage {
                         for (path, reason) in result.failed {
                             text.push_str(&format!("\n{}: {}", review::home_path(&path), reason));
                         }
+                        if let Some(active) = screen.take() {
+                            active.close().await;
+                        }
                         review::report(&p.0.widget, &text);
+                    }
+                    if let Some(active) = screen {
+                        active.close().await;
                     }
                     p.0.busy.set(false);
                     p.update();

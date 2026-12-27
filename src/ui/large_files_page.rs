@@ -59,6 +59,7 @@ struct Inner {
     snapshot: RefCell<Option<Arc<LargeInventory>>>,
     store: ReviewScanStore,
     selected: RefCell<HashSet<PathBuf>>,
+    preferred: RefCell<Option<PathBuf>>,
     filter: Cell<usize>,
     busy: Cell<bool>,
     syncing: Cell<bool>,
@@ -134,6 +135,7 @@ impl LargeFilesPage {
             snapshot: RefCell::default(),
             store,
             selected: RefCell::default(),
+            preferred: RefCell::default(),
             filter: Cell::new(0),
             busy: Cell::new(false),
             syncing: Cell::new(false),
@@ -253,6 +255,10 @@ impl LargeFilesPage {
                 self.0.selected.borrow_mut().clear();
             }
         }
+        if !self.0.widget.is_mapped() {
+            self.update();
+            return;
+        }
         if self.0.dirty.get() || self.0.chips.first_child().is_none() {
             self.render();
         } else {
@@ -268,7 +274,7 @@ impl LargeFilesPage {
             .snapshot
             .borrow()
             .as_ref()
-            .map(|s| s.keep_copies())
+            .map(|s| s.preferred_copies(self.0.preferred.borrow().as_deref()))
             .unwrap_or_default()
     }
 
@@ -348,6 +354,7 @@ impl LargeFilesPage {
                 let p = Self(inner);
                 if b.is_active() {
                     p.0.filter.set(i);
+                    p.0.rows.borrow_mut().clear();
                     p.render_rows();
                 }
             });
@@ -360,6 +367,20 @@ impl LargeFilesPage {
         while let Some(c) = self.0.list.first_child() {
             self.0.list.remove(&c);
         }
+        let duplicates = self.0.filter.get() == 1;
+        let keep = self.keep_copies();
+        if duplicates {
+            self.0
+                .selected
+                .borrow_mut()
+                .retain(|path| !keep.contains(path));
+            self.0.rows.borrow_mut().clear();
+        }
+        self.0.select.set_label(Some(&tr(if duplicates {
+            "Select extra copies"
+        } else {
+            "Select All"
+        })));
         let mut files = self.visible(None);
         files.sort_by(|a, b| {
             if self.0.sort.selected() == 1 {
@@ -368,6 +389,23 @@ impl LargeFilesPage {
                 b.size.cmp(&a.size)
             }
         });
+        // Orden estable por el primer miembro visible de cada grupo.
+        let mut groups = std::collections::HashMap::new();
+        if duplicates {
+            if let Some(snapshot) = self.0.snapshot.borrow().as_ref() {
+                for (n, paths) in snapshot.groups.iter().enumerate() {
+                    for path in paths {
+                        groups.insert(path.clone(), n);
+                    }
+                }
+            }
+            let mut order = std::collections::HashMap::new();
+            for file in &files {
+                let n = order.len();
+                order.entry(groups.get(&file.path).copied()).or_insert(n);
+            }
+            files.sort_by_key(|file| order[&groups.get(&file.path).copied()]);
+        }
         if files.is_empty() {
             self.0.list.append(&gtk4::Label::new(Some(&tr(
                 "No files match these filters.",
@@ -377,6 +415,7 @@ impl LargeFilesPage {
         self.0.generation.set(generation);
         let weak = Rc::downgrade(&self.0);
         glib::spawn_future_local(async move {
+            let mut previous = None;
             for (index, file) in files.into_iter().enumerate() {
                 if index % 24 == 0 {
                     glib::timeout_future(std::time::Duration::from_millis(1)).await;
@@ -395,7 +434,21 @@ impl LargeFilesPage {
                     page.0.list.append(row);
                     continue;
                 }
+                let reserved = keep.contains(&file.path);
+                if let Some(&group) = groups.get(&file.path) {
+                    if previous != Some(group) {
+                        let header = gtk4::Label::new(Some(&tr_args(
+                            "Group {number}",
+                            &[("{number}", &(group + 1).to_string())],
+                        )));
+                        header.add_css_class("heading");
+                        header.set_xalign(0.0);
+                        page.0.list.append(&header);
+                        previous = Some(group);
+                    }
+                }
                 let check = gtk4::CheckButton::new();
+                check.set_sensitive(!reserved);
                 check.set_active(page.0.selected.borrow().contains(&file.path));
                 let icon = gtk4::Box::new(gtk4::Orientation::Horizontal, 0);
                 icon.set_size_request(36, 36);
@@ -456,8 +509,33 @@ impl LargeFilesPage {
                 let target = file.path.clone();
                 super::file_actions::path_clicks(&row.button, move || Some(target.clone()));
                 let c = check.clone();
-                row.button
-                    .connect_clicked(move |_| c.set_active(!c.is_active()));
+                row.button.connect_clicked(move |_| {
+                    if !reserved {
+                        c.set_active(!c.is_active());
+                    }
+                });
+                if duplicates {
+                    if let Some(content) = row.button.child().and_downcast::<gtk4::Box>() {
+                        content.append(&super::file_actions::buttons(&file.path, false));
+                        let prefer = gtk4::Button::with_label(&tr(if reserved {
+                            "Keep"
+                        } else {
+                            "Prefer folder"
+                        }));
+                        prefer.set_sensitive(!reserved);
+                        prefer.add_css_class("flat");
+                        let weak = Rc::downgrade(&page.0);
+                        let folder = file.path.parent().map(|p| p.to_owned());
+                        prefer.set_tooltip_text(folder.as_ref().and_then(|p| p.to_str()));
+                        prefer.connect_clicked(move |_| {
+                            if let Some(inner) = weak.upgrade() {
+                                inner.preferred.replace(folder.clone());
+                                Self(inner).render_rows();
+                            }
+                        });
+                        content.append(&prefer);
+                    }
+                }
                 let weak = Rc::downgrade(&page.0);
                 page.0
                     .rows
@@ -520,7 +598,7 @@ impl LargeFilesPage {
         p.select.set_active(all);
         p.select.set_inconsistent(count > 0 && !all);
         p.syncing.set(false);
-        if busy {
+        if p.store.loading(Kind::LargeFiles) {
             p.subtitle.set_text(&tr("Scanning…"));
         } else {
             p.subtitle.set_text(&tr_args(
@@ -535,12 +613,23 @@ impl LargeFilesPage {
             ));
         }
     }
+    /// Vacía la selección local cuando se limpia la bandeja compartida.
+    pub(super) fn clear_selection(&self) {
+        self.0.selected.borrow_mut().clear();
+        self.0.dirty.set(true);
+        if self.0.widget.is_mapped() {
+            self.render();
+        }
+        self.update();
+    }
+
     /// Presenta la confirmación de la selección antes de iniciar la operación solicitada.
     fn confirm(&self) {
+        let keep = self.keep_copies();
         let files: Vec<_> = self
             .visible(None)
             .into_iter()
-            .filter(|f| self.0.selected.borrow().contains(&f.path))
+            .filter(|f| !keep.contains(&f.path) && self.0.selected.borrow().contains(&f.path))
             .collect();
         if files.is_empty() || self.0.busy.get() {
             return;
@@ -559,6 +648,7 @@ impl LargeFilesPage {
                 safe: false,
             })
             .collect();
+        let snapshot = self.0.snapshot.borrow().clone();
         let p = self.clone();
         let method = review::removal_method(&self.0.widget);
         super::removal_dialog::present(
@@ -579,7 +669,7 @@ impl LargeFilesPage {
 
                 let progress = Arc::new(services::CleanProgress::default());
                 let parent = p.0.widget.root().and_downcast::<gtk4::Window>();
-                let screen = super::clean_progress::CleanProgressWindow::show(
+                let mut screen = super::clean_progress::CleanProgressWindow::show(
                     parent.as_ref(),
                     files.iter().map(|f| f.size).sum(),
                     files.len(),
@@ -587,14 +677,25 @@ impl LargeFilesPage {
                 );
                 let (tx, rx) = async_channel::bounded(1);
                 std::thread::spawn(move || {
+                    let mut result = services::TrashResult::default();
+                    let unprotected = snapshot
+                        .as_ref()
+                        .filter(|_| !keep.is_empty())
+                        .map(|s| s.unprotected_copies(&keep))
+                        .unwrap_or_default();
                     let mut by_root = std::collections::HashMap::<PathBuf, Vec<_>>::new();
                     for file in files {
+                        if unprotected.contains(&file.path) {
+                            result
+                                .failed
+                                .push((file.path, tr("The copy to keep changed. Scan again.")));
+                            continue;
+                        }
                         by_root
                             .entry(file.root.clone())
                             .or_default()
                             .push(file.trash_target());
                     }
-                    let mut result = services::TrashResult::default();
                     for (root, targets) in by_root {
                         result.merge(services::remove_with_progress(
                             &root,
@@ -608,9 +709,15 @@ impl LargeFilesPage {
                 let p = p.clone();
                 glib::spawn_future_local(async move {
                     let received = rx.recv().await;
-                    screen.close();
+                    screen.work_finished();
+                    let mut screen = Some(screen);
                     if let Ok(mut result) = received {
-                        review::retry_without_trash(&p.0.widget, &mut result).await;
+                        if !result.no_space.is_empty() {
+                            if let Some(active) = screen.take() {
+                                active.close().await;
+                            }
+                            review::retry_without_trash(&p.0.widget, &mut result).await;
+                        }
                         let mut text = review::removed_line(&result);
                         let moved: Vec<_> =
                             result.moved.iter().map(|(path, _)| path.clone()).collect();
@@ -622,7 +729,13 @@ impl LargeFilesPage {
                         for (path, reason) in result.failed {
                             text.push_str(&format!("\n{}: {}", review::home_path(&path), reason));
                         }
+                        if let Some(active) = screen.take() {
+                            active.close().await;
+                        }
                         review::report(&p.0.widget, &text);
+                    }
+                    if let Some(active) = screen {
+                        active.close().await;
                     }
                     p.0.busy.set(false);
                     p.update();

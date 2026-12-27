@@ -12,6 +12,55 @@ pub struct Entry {
     local: Option<super::cleanup_trash::TrashEntry>,
 }
 
+// Copias lógicas exclusivas de este proceso. Los identificadores nunca son
+// direcciones de GIO y no se vuelven a utilizar al restablecer la sesión.
+static VIRTUAL: std::sync::Mutex<Vec<Entry>> = std::sync::Mutex::new(Vec::new());
+pub(super) fn simulate_move(path: &std::path::Path, bytes: u64) {
+    VIRTUAL.lock().unwrap().push(Entry {
+        uri: format!("simulation:{}", uuid::Uuid::new_v4()),
+        name: path
+            .file_name()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .into_owned(),
+        bytes,
+        identity: String::new(),
+        local: None,
+    });
+}
+pub fn reset_virtual() {
+    VIRTUAL.lock().unwrap().clear();
+}
+pub fn virtual_stats() -> (usize, u64) {
+    let entries = VIRTUAL.lock().unwrap();
+    (entries.len(), entries.iter().map(|e| e.bytes).sum())
+}
+fn empty_virtual(entries: &[Entry], progress: &super::CleanProgress) -> EmptyResult {
+    let mut result = EmptyResult {
+        errors: Vec::new(),
+        removed: Vec::new(),
+        bytes: 0,
+    };
+    if let Err(reason) = super::simulation::prepare(Some(progress)) {
+        result.errors.push(reason);
+        return result;
+    }
+    let selected: std::collections::HashSet<_> = entries.iter().map(|e| &e.uri).collect();
+    VIRTUAL.lock().unwrap().retain(|entry| {
+        if !selected.contains(&entry.uri) || progress.cancelled.load(Ordering::Relaxed) {
+            return true;
+        }
+        result.removed.push(entry.uri.clone());
+        result.bytes += entry.bytes;
+        progress
+            .bytes_done
+            .fetch_add(entry.bytes, Ordering::Relaxed);
+        progress.files_done.fetch_add(1, Ordering::Relaxed);
+        false
+    });
+    result
+}
+
 const ATTRIBUTES: &str = "standard::name,standard::display-name,standard::type,standard::size,id::file,etag::value,trash::orig-path,trash::deletion-date";
 
 /// Obtiene la identidad del objetivo para comprobar que coincide con el elemento revisado.
@@ -60,6 +109,9 @@ fn bytes(file: &gio::File, info: &gio::FileInfo) -> Result<u64, glib::Error> {
 
 /// Cuenta las entradas de la papelera para informar de su contenido actual.
 pub fn entries() -> Result<Vec<Entry>, glib::Error> {
+    if crate::services::simulation::active() {
+        return Ok(VIRTUAL.lock().unwrap().clone());
+    }
     let local = super::cleanup_trash::entries().unwrap_or_default();
     children(&gio::File::for_uri("trash:///"))?
         .into_iter()
@@ -113,6 +165,9 @@ pub struct EmptyResult {
 }
 /// Vacía la papelera y devuelve sus resultados para actualizar los indicadores de espacio.
 pub fn empty(entries: &[Entry], progress: &super::CleanProgress) -> EmptyResult {
+    if crate::services::simulation::active() {
+        return empty_virtual(entries, progress);
+    }
     let mut errors = Vec::new();
     let mut removed = Vec::new();
     let mut bytes = 0;

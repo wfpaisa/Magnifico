@@ -4,11 +4,11 @@
 // See THIRD_PARTY_LICENSES.md.
 use super::{
     clean_scan_store::{CleanScanStore, Inventory},
+    clean_workflow::recommended,
     purge_widgets::{self as widgets, BadgeKind},
 };
 use crate::{
     i18n::{format_count, tr, tr_args},
-    models::Safety,
     services::clean_sources::{CleanItem, CleanPageKind},
     storage::Storage,
 };
@@ -27,7 +27,6 @@ struct Page {
     subtitle: gtk4::Label,
     /// Indicador giratorio y «Analizando…» sobre la lista mientras se ejecuta un análisis.
     busy: gtk4::Box,
-    busy_label: gtk4::Label,
     busy_spinner: super::cleanup_fx::Spinner,
     scan: gtk4::Button,
     clean: gtk4::Button,
@@ -92,6 +91,9 @@ impl CleanListPage {
         let select_all = gtk4::CheckButton::with_label(&tr("Select All"));
         select_all.set_hexpand(true);
         controls.append(&select_all);
+        let recommend_button = gtk4::Button::with_label(&tr("Select recommended"));
+        recommend_button.add_css_class("flat");
+        controls.append(&recommend_button);
         let sort = gtk4::DropDown::from_strings(&[&tr("Largest"), &tr("Name")]);
         sort.add_css_class("pc-sort");
         controls.append(&sort);
@@ -121,7 +123,6 @@ impl CleanListPage {
             loader,
             subtitle,
             busy,
-            busy_label,
             busy_spinner,
             scan,
             clean,
@@ -158,6 +159,20 @@ impl CleanListPage {
         page.0.clean.connect_clicked(move |_| {
             if let Some(p) = weak.upgrade() {
                 Self(p).confirm_clean();
+            }
+        });
+        let weak = Rc::downgrade(&page.0);
+        recommend_button.connect_clicked(move |_| {
+            if let Some(p) = weak.upgrade() {
+                if p.cleaning.get() || p.loading.get() {
+                    return;
+                }
+                for (item, selected) in p.items.borrow_mut().iter_mut() {
+                    if matches_filter(item, p.filter.get()) {
+                        *selected = recommended(item);
+                    }
+                }
+                Self(p).render_rows();
             }
         });
         let weak = Rc::downgrade(&page.0);
@@ -210,12 +225,7 @@ impl CleanListPage {
     /// concurrentes.
     fn sync_busy(&self) {
         let p = &self.0;
-        let busy = p.loading.get() || p.cleaning.get();
-        p.busy_label.set_text(&tr(if p.cleaning.get() {
-            "Cleaning…"
-        } else {
-            "Scanning…"
-        }));
+        let busy = p.loading.get() && !p.cleaning.get();
         p.busy.set_visible(busy);
         p.busy_spinner.set_spinning(busy);
     }
@@ -257,6 +267,14 @@ impl CleanListPage {
         p.scan.set_sensitive(!p.loading.get() && !p.cleaning.get());
         if p.loading.get() {
             p.subtitle.set_text(&tr("Scanning…"));
+        }
+        if !p.widget.is_mapped() && p.dirty.get() {
+            super::selection_bus::report(
+                p.kind.index(),
+                0,
+                p.items.borrow().iter().map(|(i, _)| i.bytes).sum(),
+            );
+            return;
         }
         if p.dirty.get() || p.chips.first_child().is_none() {
             self.render();
@@ -422,7 +440,7 @@ impl CleanListPage {
                     trailing.set_valign(gtk4::Align::Center);
                     trailing.set_halign(gtk4::Align::End);
                     trailing.append(&card.size);
-                    let badge = widgets::badge(if item.safety == Safety::Safe {
+                    let badge = widgets::badge(if recommended(&item) {
                         BadgeKind::Safe
                     } else {
                         BadgeKind::Check
@@ -509,6 +527,30 @@ impl CleanListPage {
             .and_downcast::<gtk4::Window>()
             .and_downcast::<crate::ui::MainWindow>()
     }
+    /// Recoge los elementos marcados que siguen visibles según el filtro activo.
+    pub(super) fn selection(&self) -> Vec<(CleanPageKind, Arc<CleanItem>)> {
+        self.0
+            .items
+            .borrow()
+            .iter()
+            .filter(|(i, s)| *s && matches_filter(i, self.0.filter.get()))
+            .map(|(i, _)| (self.0.kind, i.clone()))
+            .collect()
+    }
+
+    /// Vacía la selección local cuando se limpia la bandeja compartida.
+    pub(super) fn clear_selection(&self) {
+        for (_, selected) in self.0.items.borrow_mut().iter_mut() {
+            *selected = false;
+        }
+        self.0.dirty.set(true);
+        if self.0.widget.is_mapped() {
+            self.render();
+        } else {
+            self.update_selection();
+        }
+    }
+
     /// Revisa la selección y abre su confirmación antes de ejecutar la limpieza.
     fn confirm_clean(&self) {
         if let Some(window) = self.window() {
@@ -520,14 +562,7 @@ impl CleanListPage {
         let Some(window) = self.window() else {
             return;
         };
-        let items = self
-            .0
-            .items
-            .borrow()
-            .iter()
-            .filter(|(i, s)| *s && matches_filter(i, self.0.filter.get()))
-            .map(|(i, _)| (self.0.kind, i.clone()))
-            .collect();
+        let items = self.selection();
         self.0.cleaning.set(true);
         self.sync_busy();
         self.0.scan.set_sensitive(false);
@@ -558,7 +593,7 @@ pub fn in_use_text(programs: &[String]) -> String {
 /// Selecciona inicialmente solo las cachés consideradas seguras para dejar el resto a revisión
 /// del usuario.
 fn initially_selected(kind: CleanPageKind, item: &CleanItem) -> bool {
-    kind == CleanPageKind::AppCaches && item.safety == Safety::Safe
+    kind == CleanPageKind::AppCaches && recommended(item)
 }
 #[derive(Debug, Default, PartialEq)]
 struct SelectionSummary {
@@ -588,7 +623,7 @@ fn selection_summary(items: &[(Arc<CleanItem>, bool)], filter: usize) -> Selecti
 /// Evalúa el filtro de la vista para incluir únicamente los elementos que corresponden a la
 /// selección visible.
 fn matches_filter(item: &CleanItem, filter: usize) -> bool {
-    filter == 0 || (filter == 1) == (item.safety == Safety::Safe)
+    filter == 0 || (filter == 1) == recommended(item)
 }
 /// Calcula o presenta el tamaño de los datos para informar del espacio que ocupan.
 fn size(bytes: u64) -> String {
@@ -623,6 +658,7 @@ fn item_icon(item: &CleanItem) -> gtk4::Box {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::models::Safety;
     /// Construye un candidato de prueba para verificar los filtros y la selección de limpieza.
     fn item(safety: Safety, bytes: u64) -> Arc<CleanItem> {
         Arc::new(CleanItem {
@@ -638,6 +674,15 @@ mod tests {
             in_use: Vec::new(),
         })
     }
+    #[test]
+    fn running_programs_require_review_even_for_safe_caches() {
+        let mut entry = item(Safety::Safe, 100);
+        Arc::make_mut(&mut entry).in_use.push("browser".into());
+        assert!(!initially_selected(CleanPageKind::AppCaches, &entry));
+        assert!(matches_filter(&entry, 2));
+        assert!(!recommended(&entry));
+    }
+
     /// Verifica que cambiar el filtro actualiza recuentos, bytes y selección de limpieza.
     #[test]
     fn changing_filter_changes_counts_recoverable_bytes_and_clean_selection() {

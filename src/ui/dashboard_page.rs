@@ -940,6 +940,9 @@ impl DashboardPage {
 
     /// Intenta iniciar la limpieza programada y comunica si pudo aceptar la solicitud.
     pub fn request_scheduled_clean(&self) -> bool {
+        if crate::services::simulation::active() {
+            return false;
+        }
         // La limpieza automática está activada explícitamente en Ajustes, así que se
         // salta los diálogos interactivos conservando todas las comprobaciones de
         // análisis y de seguridad.
@@ -1194,7 +1197,7 @@ impl DashboardPage {
         glib::spawn_future_local(async move {
             let received = receiver.recv().await;
             if let Some(window) = progress_window {
-                window.close();
+                window.close().await;
             }
             if let Ok((result, journal_result)) = received {
                 if let Some(window) = page

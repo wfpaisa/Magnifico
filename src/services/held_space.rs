@@ -113,6 +113,9 @@ fn deleted_path(target: &Path) -> Option<PathBuf> {
 /// Vacía el archivo retenido para liberar su espacio ya. El programa lo sigue teniendo
 /// abierto; si sigue escribiendo, vuelve a crecer.
 pub fn empty(file: &HeldFile) -> io::Result<()> {
+    if crate::services::simulation::active() {
+        return Err(io::Error::other("Acción desactivada en simulación"));
+    }
     let handle = fs::OpenOptions::new().write(true).open(&file.handle)?;
     let meta = handle.metadata()?;
     // El descriptor se pudo reutilizar para otro archivo desde que se buscó.
@@ -128,6 +131,9 @@ pub fn empty(file: &HeldFile) -> io::Result<()> {
 /// Pide a los programas que tienen el archivo abierto que se cierren, como al cerrar su
 /// ventana. Al cerrarse, Linux libera el espacio.
 pub fn close_programs(file: &HeldFile) -> io::Result<()> {
+    if crate::services::simulation::active() {
+        return Err(io::Error::other("Acción desactivada en simulación"));
+    }
     let mut last_error = None;
     for pid in &file.pids {
         let Ok(pid) = libc::pid_t::try_from(*pid) else {

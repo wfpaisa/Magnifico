@@ -3337,3 +3337,42 @@ msgstr ""
 
 msgid "Some files will bypass the Trash and cannot be restored."
 msgstr ""
+
+msgid "You can reclaim"
+msgstr ""
+
+msgid "Clean {size}"
+msgstr ""
+
+msgid "{count} item"
+msgstr ""
+
+msgid "Select extra copies"
+msgstr ""
+
+msgid "Group {number}"
+msgstr ""
+
+msgid "Keep"
+msgstr ""
+
+msgid "Prefer folder"
+msgstr ""
+
+msgid "Deselect all"
+msgstr ""
+
+msgid "Review selection"
+msgstr ""
+
+msgid "Review cleanup"
+msgstr ""
+
+msgid "{count} sections selected"
+msgstr ""
+
+msgid "Select recommended"
+msgstr ""
+
+msgid "The copy to keep changed. Scan again."
+msgstr ""

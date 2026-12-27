@@ -104,11 +104,6 @@ struct Fx {
     /// Categorías en el orden en que llegó su tamaño durante el análisis: las celdas
     /// ya colocadas no se mueven hasta la ordenación final.
     arrival: RefCell<Vec<usize>>,
-    /// `MAGNIFICO_SIM`: lecturas falsas controlan la página para poder observar las
-    /// animaciones sin analizar ni borrar nada.
-    sim: bool,
-    sim_mask: Cell<u16>,
-    sim_run: Cell<u32>,
 }
 
 const PAGES: [&str; 10] = [
@@ -213,7 +208,11 @@ fn build_segments(data: &Readings, waiting: u16, arrival: &[usize]) -> Vec<GridS
             fraction: fraction(chart[i], data.total),
             color: TOKENS[i],
             alpha: 1.0,
-            label: describe(i, data.sizes[i]),
+            label: format!(
+                "{} · {:.1}%",
+                describe(i, data.sizes[i]),
+                fraction(chart[i], data.total) * 100.0
+            ),
         })
         .collect();
     if waiting != 0 {
@@ -269,13 +268,20 @@ fn strip_segments(data: &Readings, category: usize, selected: u64, total: u64) -
         id: STRIP_USED,
         fraction: 1.0 - picked,
         color: TOKENS[category],
-        alpha: STRIP_FADED,
+        alpha: if selected == 0 { 0.85 } else { STRIP_FADED },
         label: tr_args("{size} used", &[("{size}", &size(total - selected))]),
     });
     segments
 }
 
 impl OverviewPage {
+    pub(super) fn visible_grid(&self) -> Option<Grid> {
+        std::iter::once(&self.fx.grid)
+            .chain(self.fx.strips.borrow().iter().map(|(_, grid)| grid))
+            .find(|grid| grid.widget().is_mapped())
+            .cloned()
+    }
+
     /// Inicializa el estado y las dependencias de este componente para gestionar el resumen del
     /// almacenamiento.
     pub fn new(
@@ -291,26 +297,16 @@ impl OverviewPage {
         widget.set_policy(gtk4::PolicyType::Never, gtk4::PolicyType::Automatic);
         widget.set_vexpand(true);
         widget.set_propagate_natural_height(false);
-        let body = gtk4::Box::new(gtk4::Orientation::Vertical, 24);
+        let body = gtk4::Box::new(gtk4::Orientation::Vertical, 16);
         body.add_css_class("pc-overview");
         let (loader, stack) = super::scan_loading::ScanLoading::new(&body, "App Caches");
         widget.set_child(Some(&stack));
         let subtitle = gtk4::Label::new(Some(&tr("Scanning…")));
         let scan = action_button("pc-view-refresh-symbolic", "Scan Everything", false);
-        let clean = clean_go_button("Clean Safe Items");
-        clean.set_tooltip_text(Some(&tr("Review the cleanup selection before cleaning.")));
-        clean.set_action_name(Some("win.review-cleanup"));
         let actions = gtk4::Box::new(gtk4::Orientation::Horizontal, 10);
         actions.set_valign(gtk4::Align::Start);
         actions.append(&scan);
-        actions.append(&clean);
-        let simulating = std::env::var_os("MAGNIFICO_SIM").is_some();
-        let sim_clean = gtk4::Button::with_label("Simular limpieza");
-        if simulating {
-            // En la simulación no se analiza ni se borra nada real.
-            clean.set_visible(false);
-            actions.append(&sim_clean);
-        }
+
         body.append(&widgets::page_header("Overview", &subtitle, &actions));
         let page = Self {
             widget,
@@ -337,9 +333,6 @@ impl OverviewPage {
                 hold: Cell::new(false),
                 waiting: Cell::new(0),
                 arrival: RefCell::new(Vec::new()),
-                sim: std::env::var_os("MAGNIFICO_SIM").is_some(),
-                sim_mask: Cell::new(0),
-                sim_run: Cell::new(0),
             }),
         };
         let widget = page.widget.downgrade();
@@ -388,11 +381,7 @@ impl OverviewPage {
         page.store.subscribe(move |_| listener());
         page.review.subscribe(page.listener());
         page.render_cached();
-        if page.fx.sim {
-            let sim = page.clone();
-            sim_clean.connect_clicked(move |_| sim.simulate_clean());
-            page.simulate_load();
-        } else if scan_now {
+        if scan_now {
             page.start();
         }
         let rendered = page.rendered.clone();
@@ -498,10 +487,6 @@ impl OverviewPage {
     /// Solicita actualizar todas las categorías para reconstruir el resumen completo del
     /// almacenamiento.
     pub fn scan_everything(&self) {
-        if self.fx.sim {
-            self.simulate_load();
-            return;
-        }
         self.store.request_all(true);
         self.review.request_all(true);
         self.refresh();
@@ -509,9 +494,6 @@ impl OverviewPage {
     /// Actualiza la vista con el estado disponible para mantener la información mostrada al
     /// día.
     pub fn refresh(&self) {
-        if self.fx.sim {
-            return;
-        }
         if self.loading.replace(true) {
             return;
         }
@@ -620,13 +602,12 @@ impl OverviewPage {
             }
             None => return,
         };
-        if !self.fx.sim {
-            self.merge_stores(&mut data);
+        self.merge_stores(&mut data);
+        if crate::services::simulation::active() {
+            data.trash = crate::services::trash_store::virtual_stats().1;
         }
         normalize(&mut data);
-        if !self.fx.sim {
-            crate::services::scan_cache::update(data.summary());
-        }
+        crate::services::scan_cache::update(data.summary());
         *self.latest.borrow_mut() = Some(data.clone());
         self.update_loader();
         let waiting = self.waiting_mask();
@@ -665,7 +646,7 @@ impl OverviewPage {
             data.sizes[kind.index()] = items.iter().map(|i| i.bytes).sum();
             data.safe[kind.index()] = items
                 .iter()
-                .filter(|i| i.safety == crate::models::Safety::Safe)
+                .filter(|i| super::clean_workflow::recommended(i))
                 .map(|i| i.bytes)
                 .sum();
         }
@@ -695,9 +676,6 @@ impl OverviewPage {
     /// Marca con un bit cada categoría pendiente y mantiene desconocido el resto del disco
     /// mientras falten mediciones para no presentar totales parciales como definitivos.
     fn waiting_mask(&self) -> u16 {
-        if self.fx.sim {
-            return self.fx.sim_mask.get();
-        }
         use super::review_scan_store::Kind;
         use crate::services::clean_sources::CleanPageKind as Clean;
         let mut mask = 0u16;
@@ -726,143 +704,6 @@ impl OverviewPage {
             mask |= 1 << 8;
         }
         mask
-    }
-
-    /// Construye mediciones simuladas para revisar la presentación del resumen sin analizar el
-    /// disco.
-    fn sim_readings() -> Readings {
-        const GB: u64 = 1_000_000_000;
-        let gb = |tenths: u64| tenths * GB / 10;
-        let mut data = Readings {
-            total: gb(7318),
-            used: gb(6730),
-            free: gb(588),
-            sizes: [
-                gb(260),
-                gb(149),
-                gb(63),
-                gb(930),
-                gb(505),
-                gb(94),
-                gb(1018),
-                gb(1623),
-                0,
-                0,
-            ],
-            safe: [gb(234), gb(90), gb(62)],
-            trash: gb(48),
-            large_count: 166,
-            model_count: 22,
-            game_count: 10,
-            leftover_count: 103,
-            app_count: 134,
-            ..Default::default()
-        };
-        normalize(&mut data);
-        data
-    }
-
-    /// Simula la llegada progresiva de categorías para comprobar sus transiciones visuales.
-    fn simulate_load(&self) {
-        let full = Self::sim_readings();
-        let run = self.fx.sim_run.get() + 1;
-        self.fx.sim_run.set(run);
-        let mut start = full.clone();
-        start.sizes = [0; 10];
-        start.safe = [0; 3];
-        *self.latest.borrow_mut() = Some(start);
-        self.fx.sim_mask.set(0x1FF);
-        self.render_cached();
-        for (n, i) in [0usize, 3, 1, 4, 2, 5, 6, 7].into_iter().enumerate() {
-            let page = self.clone();
-            let full = full.clone();
-            glib::timeout_add_local_once(
-                std::time::Duration::from_millis(900 + 800 * n as u64),
-                move || {
-                    if page.fx.sim_run.get() != run {
-                        return;
-                    }
-                    if let Some(data) = page.latest.borrow_mut().as_mut() {
-                        data.sizes[i] = full.sizes[i];
-                        if i < 3 {
-                            data.safe[i] = full.safe[i];
-                        }
-                    }
-                    page.fx.sim_mask.set(page.fx.sim_mask.get() & !(1 << i));
-                    page.render_cached();
-                },
-            );
-        }
-        let page = self.clone();
-        glib::timeout_add_local_once(
-            std::time::Duration::from_millis(900 + 800 * 8 + 300),
-            move || {
-                if page.fx.sim_run.get() != run {
-                    return;
-                }
-                page.fx.sim_mask.set(0);
-                page.render_cached();
-            },
-        );
-    }
-
-    /// Simula una limpieza para revisar cómo cambian las mediciones y las animaciones del
-    /// resumen.
-    fn simulate_clean(&self) {
-        if let Some(data) = self.latest.borrow_mut().as_mut() {
-            let safe: u64 = data.safe.iter().sum();
-            if safe > 0 {
-                for i in 0..3 {
-                    data.sizes[i] = data.sizes[i].saturating_sub(data.safe[i]);
-                    data.safe[i] = 0;
-                }
-                data.apply_disk_delta(safe, 0);
-            } else {
-                let cut = data.sizes[7] / 4;
-                data.sizes[7] -= cut;
-                data.apply_disk_delta(cut, 0);
-            }
-        }
-        self.fx.sweep_next.set(true);
-        self.render_cached();
-        self.fx.sweep_next.set(false);
-    }
-
-    /// Simula una categoría para comprobar su presentación sin depender de datos reales.
-    fn simulate_category(&self, category: usize) {
-        let (picked, listed) = super::selection_bus::state(category);
-        let listed = if listed > 0 {
-            listed
-        } else {
-            self.latest
-                .borrow()
-                .as_ref()
-                .map_or(0, |data| data.sizes[category])
-        };
-        if picked == 0 {
-            // Primero la página «selecciona» el 40 % y luego lo elimina.
-            super::selection_bus::report(category, listed * 2 / 5, listed);
-            return;
-        }
-        let cut = picked;
-        let page = self.clone();
-        if let Some(data) = self.latest.borrow_mut().as_mut() {
-            data.sizes[category] -= cut.min(data.sizes[category]);
-            if category < 3 {
-                data.safe[category] = data.safe[category].min(data.sizes[category]);
-            }
-            data.apply_disk_delta(cut, 0);
-        }
-        self.fx.sweep_next.set(true);
-        // Simulación: las eliminaciones se alternan entre la papelera y la permanente.
-        static PERMANENT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-        self.fx
-            .dissolve_next
-            .set(PERMANENT.fetch_xor(true, std::sync::atomic::Ordering::Relaxed));
-        super::selection_bus::report(category, 0, listed.saturating_sub(cut));
-        page.render_cached();
-        self.fx.sweep_next.set(false);
-        self.fx.dissolve_next.set(false);
     }
 
     /// Descuenta las eliminaciones confirmadas para actualizar el estado sin repetir el
@@ -897,7 +738,13 @@ impl OverviewPage {
         let strip = Grid::with_rows(super::overview_grid::STRIP_ROWS);
         strip.set_instant_when_hidden(true);
         match page.first_child() {
-            Some(header) => page.insert_child_after(strip.widget(), Some(&header)),
+            Some(header) => {
+                let anchor = header
+                    .next_sibling()
+                    .filter(|w| w.has_css_class("pc-reclaim"))
+                    .unwrap_or(header);
+                page.insert_child_after(strip.widget(), Some(&anchor));
+            }
             None => page.append(strip.widget()),
         }
         let data = self.rendered.borrow().clone();
@@ -922,15 +769,6 @@ impl OverviewPage {
                 page.refresh_strips(category);
             }
         });
-        if self.fx.sim {
-            // Simulación: pulsar el mapa elimina el 40 % de esa categoría.
-            let click = gtk4::GestureClick::new();
-            click.set_button(0);
-            click.set_propagation_phase(gtk4::PropagationPhase::Capture);
-            let page = self.clone();
-            click.connect_pressed(move |_, _, _, _| page.simulate_category(category));
-            strip.widget().add_controller(click);
-        }
         self.fx.strips.borrow_mut().push((category, strip));
     }
 
@@ -993,9 +831,6 @@ impl OverviewPage {
 
     /// Persiste las mediciones del resumen para recuperarlas al iniciar otra sesión.
     pub fn save_summary(&self) {
-        if self.fx.sim {
-            return;
-        }
         if let Some(data) = self.latest.borrow().as_ref() {
             crate::services::scan_cache::update(data.summary());
         }
@@ -1030,10 +865,49 @@ impl OverviewPage {
     ) {
         let animated = libadwaita::is_animations_enabled(&self.body);
         // Las cifras cuentan hacia su nuevo valor mientras las celdas se van volando.
-        let span = if sweep { 0.42 } else { 0.28 };
+        let span = if sweep { 0.86 } else { 0.28 };
         let tween_from =
             |old: Option<u64>, new: u64| if animated { old.unwrap_or(new) } else { new };
 
+        // El botón abre la misma revisión de elementos seguros que respalda la cifra.
+        let hero = gtk4::Box::new(gtk4::Orientation::Horizontal, 12);
+        let figures = gtk4::Box::new(gtk4::Orientation::Vertical, 2);
+        figures.set_hexpand(true);
+        let caption = gtk4::Label::new(Some(&tr("You can reclaim")));
+        caption.set_xalign(0.0);
+        caption.add_css_class("heading");
+        figures.append(&caption);
+        let amount = gtk4::Label::new(None);
+        amount.add_css_class("pc-reclaim");
+        amount.set_xalign(0.0);
+        amount.set_ellipsize(gtk4::pango::EllipsizeMode::End);
+        let safe = |d: &Readings| d.safe.iter().copied().fold(0u64, u64::saturating_add);
+        let pending_safe = waiting & 7 != 0;
+        if pending_safe {
+            amount.set_text("…");
+        } else {
+            tween(
+                &amount,
+                tween_from(prev.map(safe), safe(data)),
+                safe(data),
+                span,
+                size,
+            );
+        }
+        figures.append(&amount);
+        hero.append(&figures);
+        let clean = clean_go_button(&if !pending_safe && safe(data) > 0 {
+            tr_args("Clean {size}", &[("{size}", &size(safe(data)))])
+        } else {
+            tr("Clean Safe Items")
+        });
+        clean.set_tooltip_text(Some(&tr("Review the cleanup selection before cleaning.")));
+        clean.set_action_name(Some("win.review-cleanup"));
+        clean.set_valign(gtk4::Align::Center);
+
+        hero.append(&clean);
+        self.body
+            .insert_child_after(&hero, self.body.first_child().as_ref());
         let summary = gtk4::Box::new(gtk4::Orientation::Horizontal, 8);
         let used = gtk4::Label::new(None);
         used.add_css_class("pc-disk-used");
@@ -1066,10 +940,7 @@ impl OverviewPage {
             |bytes| tr_args("{size} free", &[("{size}", &size(bytes))]),
         );
         summary.append(&free);
-        match self.body.first_child() {
-            Some(header) => self.body.insert_child_after(&summary, Some(&header)),
-            None => self.body.append(&summary),
-        }
+        self.body.insert_child_after(&summary, Some(&hero));
         if data.total == 0 {
             total.set_text(&tr("Disk usage unavailable"));
         }
@@ -1099,18 +970,20 @@ impl OverviewPage {
         } else {
             None
         };
-        let leaving = |mapped: bool| -> Option<Sweep> {
+        let leaving = |mapped: bool, reduced: Option<usize>| -> Option<Sweep> {
             if !mapped {
                 None
             } else if dissolve {
                 Some(Sweep {
                     flights: &self.fx.flights,
                     target: None,
+                    reduced,
                 })
             } else {
                 trash.as_ref().map(|target| Sweep {
                     flights: &self.fx.flights,
                     target: Some(target),
+                    reduced,
                 })
             }
         };
@@ -1121,14 +994,21 @@ impl OverviewPage {
             strip.update(
                 strip_segments(data, *category, selected, total),
                 FREE,
-                leaving(strip.widget().is_mapped()),
+                leaving(
+                    strip.widget().is_mapped(),
+                    prev.filter(|p| p.sizes[*category] > data.sizes[*category])
+                        .map(|_| STRIP_USED),
+                ),
                 false,
             );
         }
         self.fx.grid.update(
             segments,
             FREE,
-            leaving(self.fx.grid.widget().is_mapped()),
+            leaving(
+                self.fx.grid.widget().is_mapped(),
+                prev.and_then(|p| (0..8).find(|&i| p.sizes[i] > data.sizes[i])),
+            ),
             wave,
         );
         if self.fx.grid.widget().parent().is_none() {
@@ -1143,39 +1023,8 @@ impl OverviewPage {
             .filter(|&i| !((6..9).contains(&i) && data.sizes[i] == 0 && !pending(i)))
             .collect();
         order.sort_by_key(|&i| (pending(i), std::cmp::Reverse(data.sizes[i])));
-        let largest = order
-            .iter()
-            .filter(|&&i| !pending(i))
-            .map(|&i| data.sizes[i])
-            .max()
-            .unwrap_or(0);
-        // Cada columna reparte su ancho entre la cabecera y todas las filas.
-        let names = gtk4::SizeGroup::new(gtk4::SizeGroupMode::Horizontal);
-        let details = gtk4::SizeGroup::new(gtk4::SizeGroupMode::Horizontal);
         let tags = gtk4::SizeGroup::new(gtk4::SizeGroupMode::Horizontal);
         let sizes = gtk4::SizeGroup::new(gtk4::SizeGroupMode::Horizontal);
-
-        let head = gtk4::Box::new(gtk4::Orientation::Horizontal, 12);
-        head.add_css_class("pc-overview-head");
-        let spacer = gtk4::Box::new(gtk4::Orientation::Horizontal, 0);
-        spacer.set_size_request(26, -1);
-        head.append(&spacer);
-        for (text, group, align, grow) in [
-            ("Name", Some(&names), 0.0, false),
-            ("Details", Some(&details), 0.0, true),
-            ("Safety", Some(&tags), 0.0, false),
-            ("Size", Some(&sizes), 1.0, false),
-        ] {
-            let label = gtk4::Label::new(Some(&tr(text)));
-            label.add_css_class("pc-tertiary");
-            label.set_xalign(align);
-            label.set_hexpand(grow);
-            if let Some(group) = group {
-                group.add_widget(&label);
-            }
-            head.append(&label);
-        }
-        self.body.append(&head);
 
         let mut buttons: Vec<Option<glib::WeakRef<gtk4::Button>>> = vec![None; 10];
         let card = gtk4::Box::new(gtk4::Orientation::Vertical, 0);
@@ -1195,29 +1044,40 @@ impl OverviewPage {
             // Los nombres largos ceden primero, para que los detalles conserven su espacio.
             title.set_ellipsize(gtk4::pango::EllipsizeMode::End);
             title.set_max_width_chars(32);
-            names.add_widget(&title);
-            line.append(&title);
+            let text = gtk4::Box::new(gtk4::Orientation::Vertical, 2);
+            text.set_hexpand(true);
+            text.append(&title);
 
-            let detail = gtk4::Label::new(Some(&if waiting_row {
-                tr("Scanning…")
+            text.set_valign(gtk4::Align::Center);
+            if !waiting_row {
+                let detail = gtk4::Label::new(Some(&row_detail(self, data, i)));
+                detail.add_css_class("pc-secondary");
+                detail.add_css_class("pc-row-detail");
+                detail.set_xalign(0.0);
+                detail.set_ellipsize(gtk4::pango::EllipsizeMode::End);
+                detail.set_hexpand(true);
+                text.append(&detail);
+            }
+            line.append(&text);
+            button.add_css_class(&format!("tint-{}", COLORS[i]));
+
+            let tag_kind = if i < 3 && data.safe[i] < data.sizes[i] {
+                Tag::Review
             } else {
-                row_detail(self, data, i)
-            }));
-            detail.add_css_class("pc-secondary");
-            detail.add_css_class("pc-row-detail");
-            detail.set_xalign(0.0);
-            // Ocupa el espacio que el texto necesita; solo se acorta en una ventana estrecha.
-            detail.set_ellipsize(gtk4::pango::EllipsizeMode::End);
-            detail.set_hexpand(true);
-            details.add_widget(&detail);
-            line.append(&detail);
-
-            let (tag_text, tag_class) = match TAGS[i] {
+                TAGS[i]
+            };
+            let (tag_text, tag_class) = match tag_kind {
                 Tag::Safe => ("Safe", "pc-safe"),
                 Tag::Review => ("Review", "pc-check"),
                 Tag::Careful => ("Careful", "pc-careful"),
             };
-            let tag = gtk4::Label::new(Some(&tr(tag_text)));
+            let tag = gtk4::Box::new(gtk4::Orientation::Horizontal, 5);
+            tag.append(&gtk4::Image::from_icon_name(match tag_kind {
+                Tag::Safe => "pc-emblem-ok-symbolic",
+                Tag::Review => "pc-view-reveal-symbolic",
+                Tag::Careful => "pc-dialog-warning-symbolic",
+            }));
+            tag.append(&gtk4::Label::new(Some(&tr(tag_text))));
             tag.add_css_class("pc-badge");
             tag.add_css_class(tag_class);
             tag.set_valign(gtk4::Align::Center);
@@ -1225,55 +1085,30 @@ impl OverviewPage {
             tags.add_widget(&tag);
             line.append(&tag);
 
-            // «28.5 % - 208.8 GB» arriba y, debajo, la barra de catorce cuadrados.
             let column = gtk4::Box::new(gtk4::Orientation::Vertical, 4);
             column.set_valign(gtk4::Align::Center);
-            let filled = if waiting_row || largest == 0 || data.sizes[i] == 0 {
-                0
-            } else {
-                ((data.sizes[i] as f64 / largest as f64 * MINI_CELLS as f64).ceil() as usize)
-                    .clamp(1, MINI_CELLS)
-            };
             if waiting_row {
-                let skeleton = gtk4::Box::new(gtk4::Orientation::Horizontal, 0);
-                skeleton.add_css_class("pc-skeleton");
-                skeleton.set_size_request(64, 16);
-                skeleton.set_halign(gtk4::Align::End);
-                column.append(&skeleton);
+                let loader = super::cleanup_fx::Spinner::spinning_widget(20);
+                loader.set_content_width(54);
+                loader.set_halign(gtk4::Align::End);
+                loader.update_property(&[gtk4::accessible::Property::Label(&tr("Scanning…"))]);
+                column.append(&loader);
             } else {
                 let value = gtk4::Label::new(None);
                 value.add_css_class("pc-row-size");
                 value.set_xalign(1.0);
                 value.set_halign(gtk4::Align::End);
-                let share = gtk4::Label::new(Some(&format!(
-                    "{} - ",
-                    tr_args(
-                        "{percent}%",
-                        &[(
-                            "{percent}",
-                            &format!("{:.1}", fraction(data.sizes[i], data.total) * 100.0),
-                        )],
-                    )
-                )));
-                share.add_css_class("pc-tertiary");
-                share.add_css_class("pc-row-share");
-                let top = gtk4::Box::new(gtk4::Orientation::Horizontal, 0);
-                top.set_halign(gtk4::Align::End);
-                top.append(&share);
                 let from = if was_waiting & (1 << i) != 0 {
                     0
                 } else {
                     tween_from(prev.map(|p| p.sizes[i]), data.sizes[i])
                 };
                 tween(&value, from, data.sizes[i], span, size);
-                top.append(&value);
-                column.append(&top);
+                column.append(&value);
             }
-            let bar = mini_bar(TOKENS[i], filled);
-            bar.set_halign(gtk4::Align::Fill);
-            column.append(&bar);
             sizes.add_widget(&column);
             line.append(&column);
+            line.append(&gtk4::Image::from_icon_name("pc-go-next-symbolic"));
 
             button.set_child(Some(&line));
             button.set_tooltip_text(Some(&row_tooltip(self, data, i)));
@@ -1329,65 +1164,23 @@ impl OverviewPage {
     }
 }
 
-const MINI_CELLS: usize = 14;
-
 /// Construye una tarjeta compacta para presentar una cifra de almacenamiento y su acción.
 fn small_tile(color: &str, icon: &str) -> gtk4::Box {
     let tile = gtk4::Box::new(gtk4::Orientation::Horizontal, 0);
     tile.add_css_class("pc-icon-tile");
     tile.add_css_class("pc-small");
     tile.add_css_class(&format!("pc-{color}"));
-    tile.set_size_request(26, 26);
+    tile.set_size_request(38, 38);
     tile.set_hexpand(false);
     tile.set_halign(gtk4::Align::Start);
     tile.set_valign(gtk4::Align::Center);
     let image = gtk4::Image::from_icon_name(icon);
-    image.set_pixel_size(18);
+    image.set_pixel_size(22);
     image.set_hexpand(true);
     image.set_halign(gtk4::Align::Center);
     image.set_valign(gtk4::Align::Center);
     tile.append(&image);
     tile
-}
-
-/// Construye una barra compacta para comparar el tamaño relativo de una categoría.
-fn mini_bar(token: &'static str, filled: usize) -> gtk4::DrawingArea {
-    const CELL: f64 = 7.0;
-    const CELL_H: f64 = 5.0;
-    const GAP: f64 = 1.0;
-    let area = gtk4::DrawingArea::new();
-    area.set_content_width((MINI_CELLS as f64 * (CELL + GAP) - GAP) as i32);
-    area.set_content_height(CELL_H as i32);
-    area.set_valign(gtk4::Align::Center);
-    area.set_hexpand(false);
-    area.set_draw_func(move |area, cr, width, _| {
-        let cell = ((width as f64 + GAP) / MINI_CELLS as f64 - GAP).max(CELL);
-        let color = super::overview_grid::lookup(area, token);
-        let empty = super::overview_grid::lookup(area, "pc_chart_free");
-        for i in 0..MINI_CELLS {
-            let (c, alpha) = if i < filled {
-                (&color, 1.0)
-            } else {
-                (&empty, 0.45)
-            };
-            cr.set_source_rgba(c.red() as f64, c.green() as f64, c.blue() as f64, alpha);
-            cr.rectangle(i as f64 * (cell + GAP), 0.0, cell, CELL_H);
-            let _ = cr.fill();
-        }
-    });
-    let weak = area.downgrade();
-    let signal = libadwaita::StyleManager::default().connect_dark_notify(move |_| {
-        if let Some(area) = weak.upgrade() {
-            area.queue_draw();
-        }
-    });
-    let signal = RefCell::new(Some(signal));
-    area.connect_destroy(move |_| {
-        if let Some(signal) = signal.borrow_mut().take() {
-            libadwaita::StyleManager::default().disconnect(signal);
-        }
-    });
-    area
 }
 
 /// Interpola una medición durante su transición para evitar saltos bruscos en los indicadores.
@@ -1426,9 +1219,6 @@ fn tween(
 
 /// Construye el detalle textual de una categoría para contextualizar su tamaño en el resumen.
 fn row_detail(page: &OverviewPage, data: &Readings, i: usize) -> String {
-    if i < 3 {
-        return size(data.safe[i]);
-    }
     row_tooltip(page, data, i)
         .lines()
         .next()
@@ -1530,8 +1320,12 @@ fn clean_go_button(title: &str) -> gtk4::Button {
     let bolt = super::cleanup_fx::bolt_icon(18);
     let content = gtk4::Box::new(gtk4::Orientation::Horizontal, 6);
     content.append(&bolt);
-    content.append(&gtk4::Label::new(Some(&tr(title))));
+    content.append(&gtk4::Label::new(Some(title)));
+    bolt.add_css_class("pc-clean-bolt");
     button.set_child(Some(&content));
+    button.connect_sensitive_notify(|button| {
+        button.update_state(&[gtk4::accessible::State::Busy(!button.get_sensitive())]);
+    });
     button
 }
 /// Calcula o presenta el tamaño de los datos para informar del espacio que ocupan.

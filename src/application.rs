@@ -150,8 +150,10 @@ mod imp {
             }
 
             gtk4::Window::set_default_icon_name(crate::APP_ID);
-            self.obj().setup_tray();
-            self.obj().setup_in_app_scheduler();
+            if !crate::services::simulation::active() {
+                self.obj().setup_tray();
+                self.obj().setup_in_app_scheduler();
+            }
         }
     }
 
@@ -174,7 +176,7 @@ impl MagnificoApplication {
             .property(
                 "flags",
                 // La simulación de la vista general se abre junto a una copia instalada en ejecución.
-                if std::env::var_os("MAGNIFICO_SIM").is_some() {
+                if crate::services::simulation::active() {
                     gio::ApplicationFlags::NON_UNIQUE
                 } else {
                     gio::ApplicationFlags::FLAGS_NONE

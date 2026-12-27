@@ -206,5 +206,5 @@ pub async fn retry_without_trash(
     if let Ok(retried) = rx.recv().await {
         result.merge(retried);
     }
-    screen.close();
+    screen.close().await;
 }

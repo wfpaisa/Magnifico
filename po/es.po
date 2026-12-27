@@ -4275,3 +4275,42 @@ msgstr "Error al desinstalar"
 
 msgid "Some files will bypass the Trash and cannot be restored."
 msgstr "Algunos archivos se eliminarán sin pasar por la papelera y no se podrán recuperar."
+
+msgid "You can reclaim"
+msgstr "Puedes recuperar"
+
+msgid "Clean {size}"
+msgstr "Limpiar {size}"
+
+msgid "{count} item"
+msgstr "{count} elemento"
+
+msgid "Select extra copies"
+msgstr "Seleccionar copias sobrantes"
+
+msgid "Group {number}"
+msgstr "Grupo {number}"
+
+msgid "Keep"
+msgstr "Conservar"
+
+msgid "Prefer folder"
+msgstr "Priorizar carpeta"
+
+msgid "Deselect all"
+msgstr "Deseleccionar todo"
+
+msgid "Review selection"
+msgstr "Revisar selección"
+
+msgid "Review cleanup"
+msgstr "Revisar limpieza"
+
+msgid "{count} sections selected"
+msgstr "{count} secciones seleccionadas"
+
+msgid "Select recommended"
+msgstr "Seleccionar recomendados"
+
+msgid "The copy to keep changed. Scan again."
+msgstr "La copia que se iba a conservar cambió. Vuelve a analizar."

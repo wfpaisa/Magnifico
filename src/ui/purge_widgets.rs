@@ -21,7 +21,24 @@ pub fn page_header(title: &str, subtitle: &gtk4::Label, actions: &gtk4::Box) -> 
     actions.set_hexpand(false);
     subtitle.add_css_class("pc-secondary");
     text.append(&title);
-    text.append(subtitle);
+    // El indicador sustituye al subtítulo hasta que llegan las cifras.
+    let line = gtk4::Box::new(gtk4::Orientation::Horizontal, 8);
+    let particles = super::cleanup_fx::Spinner::new(20);
+    particles.widget().set_content_width(54);
+    line.append(particles.widget());
+    let scanning = tr("Scanning…");
+    particles
+        .widget()
+        .update_property(&[gtk4::accessible::Property::Label(&scanning)]);
+    let sync = move |label: &gtk4::Label| {
+        let loading = label.text().as_str() == scanning;
+        label.set_visible(!loading);
+        particles.set_spinning(loading);
+    };
+    sync(subtitle);
+    subtitle.connect_label_notify(sync);
+    line.append(subtitle);
+    text.append(&line);
     header.append(&text);
     header.append(actions);
     header

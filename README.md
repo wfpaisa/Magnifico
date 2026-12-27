@@ -29,6 +29,14 @@ Magnífico is designed to make cleanup operations transparent and predictable:
 
 Always review the selected cleanup options before removing data you may want to keep, especially browser cookies and session data.
 
+### Try cleanup in simulation mode
+
+From the source directory, run `MAGNIFICO_SIM=1 cargo run`. Verify that the window says **Simulación · Sin borrado real** before confirming a removal. This window runs separately from any installed instance. Other instances still operate normally.
+
+The simulator scans the actual disk. File removals, secure deletion, uninstalls and cleanup commands produce in-memory results. The virtual Trash starts empty. Scheduled cleanup is disabled in this process. The toolbar offers normal, fast, slow and error modes. Try slow mode to test cancellation. **Restablecer** clears the virtual Trash and rebuilds the inventories. A manual rescan can also show the original files again.
+
+Close the simulation window and run `cargo run` without the environment variable to return to normal operation.
+
 ## Install
 
 Download the latest `.deb`, `.rpm` or tarball from the [Releases](https://github.com/wfpaisa/Magnifico/releases) page, or let the script pick the right one for your distribution:

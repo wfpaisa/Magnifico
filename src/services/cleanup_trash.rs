@@ -56,6 +56,9 @@ fn info_names(root: &Path) -> io::Result<Snapshot> {
 
 /// Lee las entradas de papelera identificables para ofrecer objetivos verificables.
 pub fn entries() -> io::Result<Vec<TrashEntry>> {
+    if crate::services::simulation::active() {
+        return Ok(Vec::new());
+    }
     let root = trash_root()?;
     Ok(info_names(&root)?
         .iter()
@@ -166,6 +169,9 @@ fn identify(
 
 /// Elimina una entrada revisada de la papelera usando las comprobaciones de identidad.
 pub fn delete(entries: Vec<TrashEntry>) -> usize {
+    if crate::services::simulation::active() {
+        return 0;
+    }
     let Ok(root) = trash_root() else {
         return entries.len();
     };

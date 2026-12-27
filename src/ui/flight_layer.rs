@@ -1,6 +1,5 @@
-//! Capa transparente sobre toda la ventana donde las celdas vuelan en línea
-//! recta desde la cuadrícula de vista general hasta un widget objetivo
-//! (el botón de papelera de la barra lateral).
+//! Capa transparente para el vuelo en arco desde el mapa hasta la papelera.
+//! El reloj de la interfaz avanza independientemente del trabajo de borrado.
 use gtk4::{glib, prelude::*};
 use std::{cell::RefCell, rc::Rc};
 
@@ -58,7 +57,8 @@ impl FlightLayer {
                 // Acelera hacia la papelera y se reduce por el camino.
                 let e = p * (0.5 + 0.5 * p);
                 let x = f.from.0 + (f.to.0 - f.from.0) * e;
-                let y = f.from.1 + (f.to.1 - f.from.1) * e;
+                let arc = |t: f64| 4.0 * t * (1.0 - t) * 48.0_f64.min(f.from.1 * 0.3);
+                let y = f.from.1 + (f.to.1 - f.from.1) * e - arc(e);
                 let c = colors
                     .entry(f.token)
                     .or_insert_with(|| super::overview_grid::lookup(area, f.token));
@@ -76,7 +76,7 @@ impl FlightLayer {
                 cr.set_line_width(size * 0.8);
                 cr.move_to(
                     f.from.0 + (f.to.0 - f.from.0) * back,
-                    f.from.1 + (f.to.1 - f.from.1) * back,
+                    f.from.1 + (f.to.1 - f.from.1) * back - arc(back),
                 );
                 cr.line_to(x, y);
                 let _ = cr.stroke();
@@ -169,7 +169,7 @@ impl FlightLayer {
                 widget.add_css_class("pc-trash-hit");
                 let pending = state.clone();
                 state.borrow_mut().hit = Some(glib::timeout_add_local_once(
-                    std::time::Duration::from_millis(140),
+                    std::time::Duration::from_millis(260),
                     move || {
                         pending.borrow_mut().hit = None;
                         widget.remove_css_class("pc-trash-hit");

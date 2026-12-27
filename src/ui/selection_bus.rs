@@ -20,6 +20,16 @@ thread_local! {
     });
 }
 
+/// Al reconstruir la ventana, libera los observadores y las selecciones de las páginas anteriores.
+pub fn reset() {
+    BUS.with(|bus| {
+        let mut bus = bus.borrow_mut();
+        bus.listeners.clear();
+        bus.bytes.fill((0, 0));
+        bus.apps_view = 4;
+    });
+}
+
 /// Publica el estado de selección de una página para compartirlo con los controles de limpieza.
 pub fn report(category: usize, selected: u64, total: u64) {
     let listeners = BUS.with(|bus| {

@@ -145,6 +145,12 @@ impl FoundFile {
         }
     }
 
+    /// Verifica la copia que se va a conservar con los metadatos del análisis.
+    pub(crate) fn unchanged(&self) -> bool {
+        fs::symlink_metadata(&self.path)
+            .is_ok_and(|meta| self.stamp == super::storage_analyzer::Stamp::new(&meta))
+    }
+
     /// Convierte el archivo revisado en un objetivo de papelera para revalidarlo antes de
     /// moverlo.
     pub fn trash_target(&self) -> TrashTarget {

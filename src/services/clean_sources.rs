@@ -1072,6 +1072,9 @@ pub fn revalidate_versions(scan: &mut ScanResult) {
 /// Ejecuta la acción de limpieza del objetivo y devuelve su resultado para actualizar el
 /// inventario.
 pub fn run_command(cleanup: &CommandCleanup) -> Result<String, String> {
+    if crate::services::simulation::active() {
+        return super::simulation::command();
+    }
     // El plan de paquetes se reconstruye en el momento de la ejecución para que una
     // actualización o reinicio entre Analizar y Limpiar no pueda retirar el núcleo
     // en ejecución o el más nuevo.

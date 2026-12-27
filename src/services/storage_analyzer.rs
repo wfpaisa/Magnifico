@@ -546,6 +546,9 @@ pub fn remove_with_progress(
 ) -> TrashResult {
     let mut result = TrashResult::default();
     let targets = normalize_targets(targets);
+    if crate::services::simulation::active() {
+        return super::simulation::remove(targets, method, progress);
+    }
     let idle = AtomicBool::new(false);
     let cancelled = progress.map_or(&idle, |p| p.cancelled.as_ref());
     let open = super::open_files::open_file_ids();

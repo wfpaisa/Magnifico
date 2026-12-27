@@ -127,7 +127,9 @@ impl AboutPage {
                     });
                     tx
                 });
-            let _ = WRITER.try_send(logs.clone());
+            if !crate::services::simulation::active() {
+                let _ = WRITER.try_send(logs.clone());
+            }
         }
         self.render();
     }

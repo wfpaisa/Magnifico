@@ -155,10 +155,16 @@ pub fn init() {
 }
 /// Obtiene una copia del resumen actual para consultarlo sin retener el bloqueo.
 pub fn snapshot() -> Option<ScanSummary> {
+    if crate::services::simulation::active() {
+        return None;
+    }
     CACHE.latest.lock().unwrap().clone()
 }
 /// Modifica el resumen compartido para reflejar las mediciones o eliminaciones recientes.
 pub fn update(mut summary: ScanSummary) {
+    if crate::services::simulation::active() {
+        return;
+    }
     let mut latest = CACHE.latest.lock().unwrap();
     summary.saved_at = latest.as_ref().map_or(0, |s| s.saved_at);
     if latest.as_ref() == Some(&summary) {

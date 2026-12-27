@@ -21,12 +21,14 @@ impl ScanLoading {
         let loading = gtk4::Box::new(gtk4::Orientation::Vertical, 12);
         loading.set_valign(gtk4::Align::Center);
         loading.set_halign(gtk4::Align::Center);
-        // Se dibuja en el reloj de fotogramas, así que gira incluso cuando la
-        // animación del spinner del tema de iconos no lo hace.
-        let spinner = super::cleanup_fx::Spinner::new(48);
+        // El margen vertical deja espacio para el movimiento de las partículas.
+        let spinner = super::cleanup_fx::Spinner::new(56);
+        spinner.widget().set_content_width(144);
         spinner.set_spinning(true);
         loading.append(spinner.widget());
-        loading.append(&gtk4::Label::new(Some(&tr("Analyzing your disk…"))));
+        let title = gtk4::Label::new(Some(&tr("Analyzing your disk…")));
+        title.add_css_class("heading");
+        loading.append(&title);
         let phase = gtk4::Label::new(Some(&tr(phase)));
         phase.add_css_class("pc-secondary");
         loading.append(&phase);

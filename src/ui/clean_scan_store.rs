@@ -286,6 +286,11 @@ impl CleanScanStore {
 /// Filtra rutas retiradas de la instantánea para impedir que sigan ofreciéndose como
 /// limpiables.
 fn filter_removed(mut items: Inventory, update: &RemovalUpdate) -> Inventory {
+    // Al quitar una sola ruta, comparar componentes evita calcular el hash de
+    // todos los ancestros de cada archivo del inventario.
+    let single = (update.paths.len() == 1)
+        .then(|| update.paths.iter().next())
+        .flatten();
     let affected = |item: &CleanItem| {
         (item.command.is_some() && update.commands.contains(&item.title))
             || item
@@ -293,7 +298,9 @@ fn filter_removed(mut items: Inventory, update: &RemovalUpdate) -> Inventory {
                 .files
                 .iter()
                 .chain(&item.scan.directories)
-                .any(|f| update.removes(&f.path))
+                .any(|f| {
+                    single.map_or_else(|| update.removes(&f.path), |root| f.path.starts_with(root))
+                })
     };
     if !items.iter().any(|i| affected(i)) {
         return items;

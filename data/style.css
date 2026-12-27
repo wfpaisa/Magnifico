@@ -1079,7 +1079,7 @@ button.pc-item-row { border-radius: 0; border: none; border-bottom: 1px solid tr
 .pc-card > button.pc-item-row:first-child { border-top-left-radius: 11px; border-top-right-radius: 11px; }
 .pc-card > button.pc-item-row:last-child { border-bottom-left-radius: 11px; border-bottom-right-radius: 11px; }
 button.pc-item-row:last-child { border-bottom: none; }
-button.pc-item-row.pc-dimmed { opacity: 0.3; }
+button.pc-item-row.pc-dimmed { opacity: 0.62; }
 .pc-segmented-bar { border-radius: 5px; }
 .pc-sidebar { min-width: 235px; padding: 0 12px 14px; border-right: 1px solid transparent; }
 .pc-brand { margin: 0 8px; }
@@ -1091,7 +1091,6 @@ button.pc-item-row.pc-dimmed { opacity: 0.3; }
 .pc-sidebar-section { padding: 20px 8px 6px; font-size: 11px; font-weight: 600; }
 button.pc-sidebar-bottom { border-radius: 8px; box-shadow: none; background: transparent; border: none; padding: 10px 8px; }
 button.pc-trash-footer { border-radius: 12px; box-shadow: none; border: none; padding: 12px 8px; margin-top: 8px; }
-.pc-skeleton { border-radius: 12px; opacity: 0.45; }
 .magnifico-light .magnifico-window-layout { background-color: @pc_surface_base; color: @pc_text_primary; }
 /* The title strip is the same white as the pages below it. */
 .magnifico-light .magnifico-content.magnifico-view, .magnifico-light .magnifico-view, .magnifico-light headerbar.magnifico-content-header { background-color: @cleaner_light_content_surface; color: @pc_text_primary; }
@@ -1111,7 +1110,6 @@ button.pc-trash-footer { border-radius: 12px; box-shadow: none; border: none; pa
 .magnifico-light .pc-sidebar .navigation-sidebar row:selected { background-color: transparent; border-color: transparent; color: @pc_text_primary; }
 .magnifico-light .pc-sidebar .navigation-sidebar row:hover, .magnifico-light button.pc-sidebar-bottom:hover { background-color: @pc_fill_secondary_hover; }
 .magnifico-light .pc-sidebar .navigation-sidebar row, .magnifico-light button.pc-sidebar-bottom { color: @pc_text_secondary; }
-.magnifico-light .pc-skeleton { background-color: @pc_fill_secondary; }
 .magnifico-light .pc-icon-tile.pc-caches { background-color: @pc_chart_caches; }
 .magnifico-light .pc-icon-tile.pc-dev { background-color: @pc_chart_dev; }
 .magnifico-light .pc-icon-tile.pc-system { background-color: @pc_chart_system; }
@@ -1139,7 +1137,6 @@ button.pc-trash-footer { border-radius: 12px; box-shadow: none; border: none; pa
 .magnifico-dark .pc-sidebar .navigation-sidebar row:selected { background-color: transparent; border-color: transparent; color: @pc_dark_text_primary; }
 .magnifico-dark .pc-sidebar .navigation-sidebar row:hover, .magnifico-dark button.pc-sidebar-bottom:hover { background-color: @pc_dark_fill_secondary_hover; }
 .magnifico-dark .pc-sidebar .navigation-sidebar row, .magnifico-dark button.pc-sidebar-bottom { color: @pc_dark_text_secondary; }
-.magnifico-dark .pc-skeleton { background-color: @pc_dark_fill_secondary; }
 .magnifico-dark .pc-icon-tile.pc-caches { background-color: @pc_dark_chart_caches; }
 .magnifico-dark .pc-icon-tile.pc-dev { background-color: @pc_dark_chart_dev; }
 .magnifico-dark .pc-icon-tile.pc-system { background-color: @pc_dark_chart_system; }
@@ -1156,30 +1153,18 @@ button.pc-trash-footer { border-radius: 12px; box-shadow: none; border: none; pa
 
 /* Clean lists share the overview tokens, with a separate card per result. */
 button.pc-item-row.pc-clean-item { border-radius: 12px; padding: 18px; border: 1px solid transparent; min-height: 64px; }
-.magnifico-light button.pc-clean-item { background-color: @pc_surface_card; border-color: @pc_border_subtle; }
-.magnifico-dark button.pc-clean-item { background-color: @pc_dark_surface_card; border-color: @pc_dark_border_subtle; }
-.magnifico-light button.pc-clean-item:hover { background-color: @pc_card_hover; }
-.magnifico-dark button.pc-clean-item:hover { background-color: @pc_dark_card_hover; }
 .pc-clean-list .pc-row-title { font-weight: 600; }
 .pc-clean-list .pc-sort { border-radius: 24px; }
 .magnifico-light button.pc-chip.pc-check:checked { color: @pc_check_text; background-color: @pc_check_fill; }
 .magnifico-dark button.pc-chip.pc-check:checked { color: @pc_dark_check_text; background-color: @pc_dark_check_fill; }
-.magnifico-light button.pc-clean-item, .magnifico-dark button.pc-clean-item { border-style: solid; border-width: 1px; }
 
 /* Review pages, adapted from Purge (MIT, © 2026 Jithin Sabu). */
 .pc-review-page { padding: 28px 28px 28px; }
-.pc-dropdown, .pc-search { border-radius: 999px; background: @pc_fill_secondary; color: @pc_text_secondary; }
 .pc-dropdown > button { border-radius: 999px; padding: 5px 12px; }
 .pc-app-card { min-width: 150px; padding: 14px; }
-.pc-app-card:hover { background: @pc_card_hover; }
 .pc-radio-selection check { border-radius: 999px; }
 .pc-review-page flowboxchild { padding: 0; }
 .pc-review-page button.pc-item-row { border-radius: 12px; padding: 16px; border: 1px solid transparent; }
-.magnifico-light .pc-review-page button.pc-item-row { background-color: @pc_surface_card; border-color: @pc_border_subtle; }
-.magnifico-dark .pc-review-page button.pc-item-row { background-color: @pc_dark_surface_card; border-color: @pc_dark_border_subtle; }
-.magnifico-light .pc-review-page button.pc-item-row:hover { background-color: @pc_card_hover; }
-.magnifico-dark .pc-review-page button.pc-item-row:hover { background-color: @pc_dark_card_hover; }
-.magnifico-dark .pc-dropdown, .magnifico-dark .pc-search { background: @pc_dark_fill_secondary; color: @pc_dark_text_secondary; }
 .pc-file-thumbnail { border-radius: 6px; }
 
 /* Purge removal sheets and settings (MIT, © 2026 Jithin Sabu). */
@@ -1267,24 +1252,27 @@ button.pc-danger-button:disabled { opacity: 0.45; }
 .magnifico-light .pc-settings list.boxed-list > row:hover { background-color: alpha(@pc_fill_secondary, 0.6); }
 
 /* Strip above each page holding the window buttons. */
-.pc-content-bar { padding: 8px 8px 0; min-height: 30px; }
+.pc-content-bar { background: transparent; padding: 8px 8px 0; min-height: 30px; }
 
 /* Same height for every pill action, whatever icon it carries. */
 button.pc-clean-go > box, button.pc-primary > box, button.pc-secondary-button > box { min-height: 20px; }
 button.pc-secondary-button { padding: 6px 16px 6px 12px; }
 
-/* Trash footer in the sidebar: a soft red tint and a red icon, enough to
-   notice there is something to empty without shouting. It is a
-   menubutton, so the fill goes on its inner button. */
-.magnifico-light menubutton.pc-trash-footer > button, .magnifico-dark menubutton.pc-trash-footer > button { background-image: none; border: 1px solid alpha(#e5484d, 0.22); box-shadow: none; border-radius: 12px; }
-.magnifico-dark menubutton.pc-trash-footer > button { color: @pc_dark_text_primary; background-color: alpha(#e5484d, 0.10); }
-.magnifico-light menubutton.pc-trash-footer > button { color: @pc_text_primary; background-color: alpha(#e5484d, 0.08); }
-.magnifico-light menubutton.pc-trash-footer > button:hover, .magnifico-dark menubutton.pc-trash-footer > button:hover { background-color: alpha(#e5484d, 0.16); }
-.magnifico-light menubutton.pc-trash-footer > button:checked, .magnifico-dark menubutton.pc-trash-footer > button:checked { background-color: alpha(#e5484d, 0.20); }
-.magnifico-dark menubutton.pc-trash-footer image, .magnifico-dark menubutton.pc-trash-footer label { color: #ff6b6b; }
-.magnifico-light menubutton.pc-trash-footer image, .magnifico-light menubutton.pc-trash-footer label { color: #d92d2d; }
-
-/* Overview: compact single-line rows, careful tag, loading skeletons and the Trash hit flash. */
+/* La acción destructiva queda dentro del menú. */
+menubutton.pc-trash-footer > button {
+    padding: 10px; border-radius: 12px; box-shadow: none;
+    background: alpha(currentColor, 0.055);
+    border: 1px solid alpha(currentColor, 0.13);
+}
+menubutton.pc-trash-footer > button:hover, menubutton.pc-trash-footer > button:checked {
+    background: alpha(currentColor, 0.11);
+}
+.pc-trash-footer .caption { opacity: 0.76; }
+.pc-reclaim { font-size: 42px; font-weight: 800; }
+.pc-overview .pc-disk-used { font-size: 17px; }
+.pc-overview-row .pc-badge { border-radius: 18px; padding: 4px 9px; }
+.pc-overview-row .pc-icon-tile.pc-small { border-radius: 11px; }
+.magnifico-dark .pc-overview .pc-card { background-color: alpha(white,0.025); }
 @define-color pc_careful_text #A12A2E;
 @define-color pc_dark_careful_text #FF8A8E;
 @define-color pc_careful_fill #FBE6E6;
@@ -1298,10 +1286,8 @@ button.pc-item-row.pc-overview-row { padding: 10px 16px; min-height: 34px; }
 .pc-overview-row .pc-row-share { font-size: 14px; font-weight: 400; }
 .pc-icon-tile.pc-small { min-width: 26px; min-height: 26px; border-radius: 7px; }
 .pc-icon-tile.pc-small image { min-width: 14px; min-height: 14px; }
-@keyframes pc-skeleton-pulse { from { opacity: 0.25; } to { opacity: 0.6; } }
-.pc-skeleton { border-radius: 3px; background-color: alpha(currentColor, 0.35); animation: pc-skeleton-pulse 0.9s ease-in-out infinite alternate; }
 /* A cell landed: the Trash button lights up softly, no outline. */
-.magnifico-light menubutton.pc-trash-hit > button, .magnifico-dark menubutton.pc-trash-hit > button { background-color: alpha(#e5484d, 0.30); box-shadow: none; }
+.magnifico-light menubutton.pc-trash-hit > button, .magnifico-dark menubutton.pc-trash-hit > button { background-color: alpha(@pc_chart_caches, 0.32); box-shadow: none; }
 
 /* Trash footer with nothing in it: neutral, not red. */
 .magnifico-light menubutton.pc-trash-footer.pc-trash-empty > button, .magnifico-dark menubutton.pc-trash-footer.pc-trash-empty > button { border-color: transparent; background-color: transparent; }
@@ -1324,4 +1310,181 @@ dialog-host > dialog.magnifico-dialog.magnifico-light sheet {
 dialog-host > dialog.magnifico-dialog.magnifico-dark sheet {
     background-color: @cleaner_dark_content_surface;
     color: @cleaner_view_fg;
+}
+
+/* Una capa de color constante conserva la transparencia de la ventana.
+   Ambos extremos son idénticos: solo cambia el tinte al navegar. */
+.magnifico-content { transition: background-image 200ms ease-out; }
+.pc-particles { color: #3284ff; }
+
+/* Tintes por página, compartidos con la navegación y el mapa. */
+.page-dashboard { background-image: none; }
+.pc-sidebar .navigation-sidebar row#dashboard:selected { background-color: alpha(#3284ff, 0.22); }
+.pc-sidebar .navigation-sidebar row#dashboard:selected label, .pc-sidebar .navigation-sidebar row#dashboard:selected image { color: inherit; }
+.page-browsers .pc-particles, row#browsers .pc-particles { color: @pc_chart_caches; }
+.magnifico-dark .page-browsers .pc-particles, .magnifico-dark row#browsers .pc-particles { color: @pc_dark_chart_caches; }
+.page-browsers { background-image: linear-gradient(alpha(@pc_chart_caches, 0.085), alpha(@pc_chart_caches, 0.085)); }
+.pc-sidebar .navigation-sidebar row#browsers:selected { background-color: alpha(@pc_chart_caches, 0.22); }
+.pc-sidebar .navigation-sidebar row#browsers:selected label, .pc-sidebar .navigation-sidebar row#browsers:selected image { color: inherit; }
+button.pc-overview-row.tint-caches.pc-highlighted { background-color: alpha(@pc_chart_caches, 0.19); }
+.page-dev-tools .pc-particles, row#dev-tools .pc-particles { color: @pc_chart_dev; }
+.magnifico-dark .page-dev-tools .pc-particles, .magnifico-dark row#dev-tools .pc-particles { color: @pc_dark_chart_dev; }
+.page-dev-tools { background-image: linear-gradient(alpha(@pc_chart_dev, 0.085), alpha(@pc_chart_dev, 0.085)); }
+.pc-sidebar .navigation-sidebar row#dev-tools:selected { background-color: alpha(@pc_chart_dev, 0.22); }
+.pc-sidebar .navigation-sidebar row#dev-tools:selected label, .pc-sidebar .navigation-sidebar row#dev-tools:selected image { color: inherit; }
+button.pc-overview-row.tint-dev.pc-highlighted { background-color: alpha(@pc_chart_dev, 0.19); }
+.page-system-cleanup .pc-particles, row#system-cleanup .pc-particles { color: @pc_chart_system; }
+.magnifico-dark .page-system-cleanup .pc-particles, .magnifico-dark row#system-cleanup .pc-particles { color: @pc_dark_chart_system; }
+.page-system-cleanup { background-image: linear-gradient(alpha(@pc_chart_system, 0.085), alpha(@pc_chart_system, 0.085)); }
+.pc-sidebar .navigation-sidebar row#system-cleanup:selected { background-color: alpha(@pc_chart_system, 0.22); }
+.pc-sidebar .navigation-sidebar row#system-cleanup:selected label, .pc-sidebar .navigation-sidebar row#system-cleanup:selected image { color: inherit; }
+button.pc-overview-row.tint-system.pc-highlighted { background-color: alpha(@pc_chart_system, 0.19); }
+.page-large-files .pc-particles, row#large-files .pc-particles { color: @pc_chart_large; }
+.magnifico-dark .page-large-files .pc-particles, .magnifico-dark row#large-files .pc-particles { color: @pc_dark_chart_large; }
+.page-large-files { background-image: linear-gradient(alpha(@pc_chart_large, 0.085), alpha(@pc_chart_large, 0.085)); }
+.pc-sidebar .navigation-sidebar row#large-files:selected { background-color: alpha(@pc_chart_large, 0.22); }
+.pc-sidebar .navigation-sidebar row#large-files:selected label, .pc-sidebar .navigation-sidebar row#large-files:selected image { color: inherit; }
+button.pc-overview-row.tint-large.pc-highlighted { background-color: alpha(@pc_chart_large, 0.19); }
+.page-applications .pc-particles, row#applications .pc-particles { color: @pc_chart_apps; }
+.magnifico-dark .page-applications .pc-particles, .magnifico-dark row#applications .pc-particles { color: @pc_dark_chart_apps; }
+.page-applications { background-image: linear-gradient(alpha(@pc_chart_apps, 0.085), alpha(@pc_chart_apps, 0.085)); }
+.pc-sidebar .navigation-sidebar row#applications:selected { background-color: alpha(@pc_chart_apps, 0.22); }
+.pc-sidebar .navigation-sidebar row#applications:selected label, .pc-sidebar .navigation-sidebar row#applications:selected image { color: inherit; }
+button.pc-overview-row.tint-apps.pc-highlighted { background-color: alpha(@pc_chart_apps, 0.19); }
+.page-ai-models .pc-particles, row#ai-models .pc-particles { color: @pc_chart_models; }
+.magnifico-dark .page-ai-models .pc-particles, .magnifico-dark row#ai-models .pc-particles { color: @pc_dark_chart_models; }
+.page-ai-models { background-image: linear-gradient(alpha(@pc_chart_models, 0.085), alpha(@pc_chart_models, 0.085)); }
+.pc-sidebar .navigation-sidebar row#ai-models:selected { background-color: alpha(@pc_chart_models, 0.22); }
+.pc-sidebar .navigation-sidebar row#ai-models:selected label, .pc-sidebar .navigation-sidebar row#ai-models:selected image { color: inherit; }
+button.pc-overview-row.tint-models.pc-highlighted { background-color: alpha(@pc_chart_models, 0.19); }
+.page-games .pc-particles, row#games .pc-particles { color: @pc_chart_games; }
+.magnifico-dark .page-games .pc-particles, .magnifico-dark row#games .pc-particles { color: @pc_dark_chart_games; }
+.page-games { background-image: linear-gradient(alpha(@pc_chart_games, 0.085), alpha(@pc_chart_games, 0.085)); }
+.pc-sidebar .navigation-sidebar row#games:selected { background-color: alpha(@pc_chart_games, 0.22); }
+.pc-sidebar .navigation-sidebar row#games:selected label, .pc-sidebar .navigation-sidebar row#games:selected image { color: inherit; }
+button.pc-overview-row.tint-games.pc-highlighted { background-color: alpha(@pc_chart_games, 0.19); }
+.page-storage-analyzer .pc-particles, row#storage-analyzer .pc-particles { color: @pc_chart_else; }
+.magnifico-dark .page-storage-analyzer .pc-particles, .magnifico-dark row#storage-analyzer .pc-particles { color: @pc_dark_chart_else; }
+.page-storage-analyzer { background-image: linear-gradient(alpha(@pc_chart_else, 0.085), alpha(@pc_chart_else, 0.085)); }
+.pc-sidebar .navigation-sidebar row#storage-analyzer:selected { background-color: alpha(@pc_chart_else, 0.22); }
+.pc-sidebar .navigation-sidebar row#storage-analyzer:selected label, .pc-sidebar .navigation-sidebar row#storage-analyzer:selected image { color: inherit; }
+button.pc-overview-row.tint-else.pc-highlighted { background-color: alpha(@pc_chart_else, 0.19); }
+.pc-selection-tray {
+    padding: 9px 14px;
+    margin: 0 24px 14px;
+    border: 1px solid alpha(currentColor, 0.13);
+    border-radius: 16px;
+    background-color: alpha(currentColor, 0.055);
+}
+
+/* Las superficies dejan ver el color de la sección en todos sus estados. */
+.magnifico-content .pc-review-page button.pc-item-row,
+.magnifico-content button.pc-item-row.pc-clean-item {
+    background: alpha(currentColor, 0.045);
+    border: 1px solid alpha(currentColor, 0.12);
+    transition: background-color 140ms ease-out, border-color 140ms ease-out;
+}
+.magnifico-content .pc-review-page button.pc-item-row:hover,
+.magnifico-content button.pc-item-row.pc-clean-item:hover {
+    background-color: alpha(currentColor, 0.10);
+    border-color: alpha(currentColor, 0.28);
+}
+.magnifico-content .pc-review-page button.pc-item-row:active,
+.magnifico-content button.pc-item-row.pc-clean-item:active {
+    background-color: alpha(currentColor, 0.15);
+}
+.magnifico-content .pc-dropdown, .magnifico-content .pc-sort {
+    background: transparent;
+    box-shadow: none;
+}
+.magnifico-content .pc-search,
+.magnifico-content .pc-dropdown > button,
+.magnifico-content .pc-sort > button,
+.magnifico-content button.pc-secondary-button,
+.magnifico-content button.pc-chip:not(:checked) {
+    color: inherit;
+    background: alpha(currentColor, 0.065);
+    border: 1px solid alpha(currentColor, 0.21);
+    border-radius: 999px;
+    box-shadow: none;
+    transition: background-color 120ms ease-out, border-color 120ms ease-out;
+}
+.magnifico-content .pc-search:hover,
+.magnifico-content .pc-dropdown > button:hover,
+.magnifico-content .pc-sort > button:hover,
+.magnifico-content button.pc-secondary-button:hover,
+.magnifico-content button.pc-chip:not(:checked):hover {
+    background-color: alpha(currentColor, 0.12);
+    border-color: alpha(currentColor, 0.36);
+}
+.magnifico-content .pc-search:focus-within,
+.magnifico-content .pc-dropdown > button:focus-visible,
+.magnifico-content .pc-sort > button:focus-visible,
+.magnifico-content button.pc-item-row:focus-visible {
+    border-color: @accent_color;
+    outline: 2px solid alpha(@accent_color, 0.75);
+    outline-offset: -2px;
+}
+.magnifico-content .pc-search text { background: transparent; color: inherit; }
+.magnifico-content .pc-search placeholder,
+.magnifico-content .pc-search image { color: inherit; opacity: 0.75; }
+.magnifico-dark .magnifico-content .pc-secondary { color: #c8c7d1; }
+.magnifico-light .magnifico-content .pc-secondary { color: #4c4b55; }
+.magnifico-content checkbutton check:not(:checked):not(:indeterminate) {
+    background: alpha(currentColor, 0.05);
+    box-shadow: inset 0 0 0 1.5px alpha(currentColor, 0.48);
+}
+.magnifico-content checkbutton:hover check:not(:checked):not(:indeterminate) {
+    background-color: alpha(currentColor, 0.12);
+    box-shadow: inset 0 0 0 2px alpha(currentColor, 0.78);
+}
+.magnifico-content button.pc-primary:disabled {
+    background: alpha(currentColor, 0.06);
+    color: inherit;
+    opacity: 0.62;
+    border-color: alpha(currentColor, 0.22);
+    text-shadow: none;
+    box-shadow: none;
+}
+.magnifico-high-contrast .magnifico-content .pc-search,
+.magnifico-high-contrast .magnifico-content .pc-dropdown > button,
+.magnifico-high-contrast .magnifico-content button.pc-item-row {
+    border-color: currentColor;
+}
+.magnifico-reduced-motion .magnifico-content,
+.magnifico-reduced-motion .magnifico-content button,
+.magnifico-reduced-motion .magnifico-content .pc-search { transition: none; }
+
+@keyframes pc-bolt-charge {
+    0%, 100% {
+        opacity: 0.58;
+        transform: translateY(1px) scale(0.88);
+        filter: drop-shadow(0 0 0 transparent);
+    }
+    18% {
+        opacity: 1;
+        transform: translateY(-1px) scale(1.45);
+        filter: drop-shadow(0 0 4px white);
+    }
+    36% {
+        opacity: 0.8;
+        transform: translateY(0) scale(1);
+        filter: drop-shadow(0 0 1px alpha(white, 0.35));
+    }
+    54% {
+        opacity: 1;
+        transform: translateY(-1px) scale(1.28);
+        filter: drop-shadow(0 0 3px #b9f4ff);
+    }
+}
+.magnifico-content button.pc-clean-go:disabled {
+    background: #096acc;
+    opacity: 1;
+}
+button.pc-clean-go:disabled .pc-clean-bolt {
+    animation: pc-bolt-charge 1s ease-in-out infinite;
+}
+.magnifico-reduced-motion button.pc-clean-go:disabled .pc-clean-bolt {
+    animation: none;
+    opacity: 0.72;
 }

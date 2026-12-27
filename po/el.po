@@ -3464,3 +3464,42 @@ msgstr "Η απεγκατάσταση απέτυχε"
 
 msgid "Some files will bypass the Trash and cannot be restored."
 msgstr "Ορισμένα αρχεία θα διαγραφούν χωρίς να μετακινηθούν στον κάδο απορριμμάτων και δεν θα μπορούν να ανακτηθούν."
+
+msgid "You can reclaim"
+msgstr "Μπορείτε να ανακτήσετε"
+
+msgid "Clean {size}"
+msgstr "Καθαρισμός {size}"
+
+msgid "{count} item"
+msgstr "{count} στοιχείο"
+
+msgid "Select extra copies"
+msgstr "Επιλογή επιπλέον αντιγράφων"
+
+msgid "Group {number}"
+msgstr "Ομάδα {number}"
+
+msgid "Keep"
+msgstr "Διατήρηση"
+
+msgid "Prefer folder"
+msgstr "Προτίμηση φακέλου"
+
+msgid "Deselect all"
+msgstr "Αποεπιλογή όλων"
+
+msgid "Review selection"
+msgstr "Έλεγχος επιλογής"
+
+msgid "Review cleanup"
+msgstr "Έλεγχος καθαρισμού"
+
+msgid "{count} sections selected"
+msgstr "{count} επιλεγμένες ενότητες"
+
+msgid "Select recommended"
+msgstr "Επιλογή προτεινόμενων"
+
+msgid "The copy to keep changed. Scan again."
+msgstr "Το αντίγραφο προς διατήρηση άλλαξε. Κάντε νέα σάρωση."

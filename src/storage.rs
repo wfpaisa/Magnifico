@@ -111,7 +111,7 @@ impl Storage {
     pub fn new() -> Self {
         let config_dir = Self::data_dir();
 
-        if !config_dir.exists() {
+        if !crate::services::simulation::active() && !config_dir.exists() {
             if let Err(e) = fs::create_dir_all(&config_dir) {
                 warn!("Failed to create config directory: {}", e);
             }
@@ -194,18 +194,21 @@ impl Storage {
         let parsed: T = match serde_json::from_str(&data) {
             Ok(parsed) => parsed,
             Err(source) => {
-                let backup = path.with_extension(format!("json.corrupt-{}", uuid::Uuid::new_v4()));
-                match fs::copy(path, &backup) {
-                    Ok(_) => warn!(
-                        "Preserved unreadable configuration {} as {}",
-                        path.display(),
-                        backup.display()
-                    ),
-                    Err(error) => warn!(
-                        "Could not preserve unreadable configuration {}: {}",
-                        path.display(),
-                        error
-                    ),
+                if !crate::services::simulation::active() {
+                    let backup =
+                        path.with_extension(format!("json.corrupt-{}", uuid::Uuid::new_v4()));
+                    match fs::copy(path, &backup) {
+                        Ok(_) => warn!(
+                            "Preserved unreadable configuration {} as {}",
+                            path.display(),
+                            backup.display()
+                        ),
+                        Err(error) => warn!(
+                            "Could not preserve unreadable configuration {}: {}",
+                            path.display(),
+                            error
+                        ),
+                    }
                 }
                 return Err(StorageError::ParseJson {
                     path: path.clone(),
@@ -230,6 +233,9 @@ impl Storage {
         lock: &RwLock<T>,
         context: &str,
     ) -> StorageResult<()> {
+        if crate::services::simulation::active() {
+            return Ok(());
+        }
         // Tomar la instantánea dentro del turno de escritura impide publicar una versión anterior.
         let _turn = self.writes.lock().map_err(|_| StorageError::LockPoisoned {
             context: context.into(),

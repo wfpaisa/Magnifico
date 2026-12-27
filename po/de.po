@@ -3463,3 +3463,42 @@ msgstr "Deinstallation fehlgeschlagen"
 
 msgid "Some files will bypass the Trash and cannot be restored."
 msgstr "Einige Dateien werden ohne Papierkorb gelöscht und können nicht wiederhergestellt werden."
+
+msgid "You can reclaim"
+msgstr "Freigebbarer Speicher"
+
+msgid "Clean {size}"
+msgstr "{size} bereinigen"
+
+msgid "{count} item"
+msgstr "{count} Element"
+
+msgid "Select extra copies"
+msgstr "Zusätzliche Kopien auswählen"
+
+msgid "Group {number}"
+msgstr "Gruppe {number}"
+
+msgid "Keep"
+msgstr "Behalten"
+
+msgid "Prefer folder"
+msgstr "Ordner bevorzugen"
+
+msgid "Deselect all"
+msgstr "Auswahl aufheben"
+
+msgid "Review selection"
+msgstr "Auswahl prüfen"
+
+msgid "Review cleanup"
+msgstr "Bereinigung prüfen"
+
+msgid "{count} sections selected"
+msgstr "{count} Bereiche ausgewählt"
+
+msgid "Select recommended"
+msgstr "Empfohlene auswählen"
+
+msgid "The copy to keep changed. Scan again."
+msgstr "Die zu behaltende Kopie hat sich geändert. Erneut scannen."

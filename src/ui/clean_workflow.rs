@@ -22,6 +22,12 @@ const KINDS: [CleanPageKind; 3] = [
     CleanPageKind::System,
 ];
 
+/// La sugerencia excluye tareas externas y archivos en uso. Siguen disponibles
+/// para la revisión manual en la sección correspondiente.
+pub(super) fn recommended(item: &CleanItem) -> bool {
+    item.safety == Safety::Safe && item.in_use.is_empty() && item.command.is_none()
+}
+
 /// Filtra los elementos aptos para el flujo de limpieza para no ejecutar objetivos bloqueados.
 pub fn safe_items(store: &CleanScanStore) -> Selection {
     KINDS
@@ -30,7 +36,7 @@ pub fn safe_items(store: &CleanScanStore) -> Selection {
             store.items(kind).into_iter().flat_map(move |items| {
                 items
                     .iter()
-                    .filter(|i| i.safety == Safety::Safe)
+                    .filter(|i| recommended(i))
                     .map(|i| (kind, i.clone()))
                     .collect::<Vec<_>>()
             })
@@ -48,6 +54,7 @@ pub fn confirm(
     finished: impl FnOnce() + 'static,
 ) {
     if items.is_empty() {
+        window.set_preparing_cleanup(false);
         let dialog = super::dialogs::message_dialog(
             Some(window.upcast_ref()),
             &tr("Nothing to Clean"),
@@ -65,9 +72,7 @@ pub fn confirm(
         // Contar los archivos exactamente como lo hará el limpiador: una sola
         // vez, a partir de la selección combinada.
         let mut merged = ScanResult::new();
-        for (_, item) in &items {
-            merged.merge(item.scan.clone());
-        }
+        merged.merge_many(items.iter().map(|(_, item)| item.scan.clone()));
         let over_limit = crate::services::trash_entries(&merged) > crate::services::TRASH_MAX_FILES;
         let exceptions = settings.removal_method == crate::models::RemovalMethod::Trash
             && !over_limit
@@ -108,7 +113,7 @@ pub fn confirm(
                             .join("\n")
                     }),
                 bytes: item.bytes,
-                safe: item.safety == Safety::Safe,
+                safe: recommended(item),
             })
             .collect();
         let mut notice = String::new();
@@ -156,7 +161,9 @@ pub fn confirm(
         let _ = tx.send_blocking((items, cards, trash, notice, options));
     });
     glib::spawn_future_local(async move {
-        let Ok((items, cards, trash, notice, options)) = rx.recv().await else {
+        let prepared = rx.recv().await;
+        window.set_preparing_cleanup(false);
+        let Ok((items, cards, trash, notice, options)) = prepared else {
             finished();
             return;
         };
@@ -201,7 +208,7 @@ fn run(
 ) {
     let retry_items = items.clone();
     let progress = Arc::new(CleanProgress::default());
-    let progress_window = CleanProgressWindow::show(
+    let mut progress_window = CleanProgressWindow::show(
         Some(window.upcast_ref()),
         items.iter().map(|(_, i)| i.bytes).sum(),
         items
@@ -215,9 +222,7 @@ fn run(
         // La combinación elimina duplicados de cada archivo, así que también debe
         // ejecutarse fuera del hilo de GTK.
         let mut scan = ScanResult::new();
-        for (_, item) in &items {
-            scan.merge(item.scan.clone());
-        }
+        scan.merge_many(items.iter().map(|(_, item)| item.scan.clone()));
         clean_sources::revalidate_versions(&mut scan);
         let cancel = progress.cancelled.clone();
         let mut result = Cleaner::with_options_and_cancellation(options, cancel.clone())
@@ -226,7 +231,8 @@ fn run(
         let mut completed = Vec::new();
         let mut errors = Vec::new();
         for (_, item) in &items {
-            if result.blocked_reason.is_some() || cancel.load(Ordering::Relaxed) {
+            if result.cancelled || result.blocked_reason.is_some() || cancel.load(Ordering::Relaxed)
+            {
                 break;
             }
             if let Some(command) = &item.command {
@@ -278,7 +284,7 @@ fn run(
     });
     glib::spawn_future_local(async move {
         let received = rx.recv().await;
-        progress_window.close();
+        progress_window.work_finished();
         if let Ok((mut result, completed, report, warning)) = received {
             let blocked = result.blocked_reason.clone();
             let retry_paths = if result.cancelled {
@@ -293,6 +299,7 @@ fn run(
             } else {
                 store.apply_cleaned(result, completed).await;
             }
+            progress_window.close().await;
             window.record_cleanup_report(&report);
             window.show_cleanup_report(&report, warning);
             if let Some(reason) = &blocked {
@@ -348,6 +355,8 @@ fn run(
                     }
                 }
             }
+        } else {
+            progress_window.close().await;
         }
         window.save_scan_summary();
         finished();

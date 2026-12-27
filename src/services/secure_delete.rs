@@ -37,6 +37,9 @@ pub fn secure_delete_file(
     expected: &fs::Metadata,
     cancelled: &AtomicBool,
 ) -> io::Result<SecureOutcome> {
+    if crate::services::simulation::active() {
+        return Err(io::Error::other("Simulación"));
+    }
     if cancelled.load(Ordering::Relaxed) {
         return Err(io::Error::new(ErrorKind::Interrupted, "Cancelled"));
     }

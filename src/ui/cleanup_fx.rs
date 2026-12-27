@@ -12,14 +12,6 @@ use std::rc::Rc;
 
 pub type Rgb = (f64, f64, f64);
 
-const FREE: Rgb = (0.0, 0xA8 as f64 / 255.0, 0x96 as f64 / 255.0);
-const REBUILD: Rgb = (0x6D as f64 / 255.0, 0x4A as f64 / 255.0, 1.0);
-const REDOWNLOAD: Rgb = (
-    0xE8 as f64 / 255.0,
-    0x33 as f64 / 255.0,
-    0x7A as f64 / 255.0,
-);
-
 /// Interpola dos valores para calcular estados intermedios de las animaciones.
 fn mix(a: Rgb, b: Rgb, t: f64) -> Rgb {
     (
@@ -70,12 +62,12 @@ impl Rng {
 
 // ───────────────────────────── Spinner ─────────────────────────────
 
-/// Una pequeña cuadrícula de píxeles que respira en los tres colores de impacto.
+/// Onda de partículas que comparte el color de la sección con el mapa de espacio.
 #[derive(Clone)]
 pub struct Spinner {
     area: gtk4::DrawingArea,
     spinning: Rc<Cell<bool>>,
-    /// Segundos del reloj de fotogramas del último fotograma; el ángulo se deriva de él.
+    /// Segundos del reloj de fotogramas del último fotograma; la onda se deriva de él.
     phase: Rc<Cell<f64>>,
     tick: Rc<RefCell<Option<gtk4::TickCallbackId>>>,
 }
@@ -85,6 +77,7 @@ impl Spinner {
     /// limpieza.
     pub fn new(size: i32) -> Self {
         let area = gtk4::DrawingArea::new();
+        area.add_css_class("pc-particles");
         area.set_content_width(size);
         area.set_content_height(size);
         area.set_halign(gtk4::Align::Center);
@@ -95,8 +88,9 @@ impl Spinner {
             tick: Rc::default(),
         };
         let phase = spinner.phase.clone();
-        spinner.area.set_draw_func(move |_, cr, width, height| {
-            draw_spinner(cr, f64::from(width), f64::from(height), phase.get());
+        spinner.area.set_draw_func(move |area, cr, width, height| {
+            let color = area.style_context().color();
+            draw_spinner(cr, f64::from(width), f64::from(height), phase.get(), &color);
         });
         // Los ticks solo se ejecutan mientras el indicador está en pantalla.
         // Solo entran las celdas compartidas, no el área, para que no haya ciclo.
@@ -119,7 +113,7 @@ impl Spinner {
         spinner
     }
 
-    /// Construye un indicador giratorio para representar una tarea en curso.
+    /// Construye un indicador de partículas para representar una tarea en curso.
     pub fn spinning_widget(size: i32) -> gtk4::DrawingArea {
         let spinner = Self::new(size);
         spinner.set_spinning(true);
@@ -156,51 +150,99 @@ impl Spinner {
     }
 }
 
-/// Inicia la transición de giro para mostrar el comienzo de una tarea.
+/// Limita el repintado del indicador y respeta la preferencia de movimiento del sistema.
 fn start_spin(
     area: &gtk4::DrawingArea,
     phase: &Rc<Cell<f64>>,
     slot: &Rc<RefCell<Option<gtk4::TickCallbackId>>>,
 ) {
-    if slot.borrow().is_some() {
+    if slot.borrow().is_some() || !adw::is_animations_enabled(area) {
         return;
     }
     let phase = phase.clone();
     let id = area.add_tick_callback(move |area, clock| {
-        phase.set(frame_seconds(clock));
-        area.queue_draw();
+        let now = frame_seconds(clock);
+        if now - phase.get() >= 1.0 / 30.0 - 0.001 {
+            phase.set(now);
+            area.queue_draw();
+        }
         glib::ControlFlow::Continue
     });
     slot.replace(Some(id));
 }
 
-/// Dibuja el indicador con su ángulo actual para comunicar actividad.
-fn draw_spinner(cr: &gtk4::cairo::Context, width: f64, height: f64, seconds: f64) {
-    // Una cuadrícula de 3x3 píxeles que respira en onda diagonal, un color de
-    // impacto por diagonal.
-    const GRID: usize = 3;
-    let side = width.min(height);
-    let cell = (side / GRID as f64).floor().max(1.0);
-    let pad = (cell * 0.16).max(0.5);
-    let (left, top) = (
-        (width - cell * GRID as f64) / 2.0,
-        (height - cell * GRID as f64) / 2.0,
+/// Un frente luminoso cruza la franja. La variación por celda es estable entre
+/// fotogramas para que las partículas se agrupen sin parpadear.
+fn wave(seconds: f64, x: f64, y: f64) -> f64 {
+    let phase = seconds / 1.8 - 0.75 * x - 0.12 * y;
+    (0.5 + 0.5 * (phase * 2.0 * PI).cos()).powi(3)
+}
+
+/// El indicador central usa una franja del mapa. Los espacios pequeños usan
+/// una matriz compacta para conservar el contorno de cada cuadrado.
+fn draw_spinner(
+    cr: &gtk4::cairo::Context,
+    width: f64,
+    height: f64,
+    seconds: f64,
+    color: &gtk4::gdk::RGBA,
+) {
+    let wide = width >= 2.0 * height;
+    let (cols, rows) = if wide {
+        (18, 5)
+    } else if width < 24.0 {
+        (3, 3)
+    } else {
+        (5, 5)
+    };
+    let pitch = (width / cols as f64)
+        .min(height / rows as f64)
+        .floor()
+        .max(1.0);
+    let left = (width - pitch * cols as f64) * 0.5;
+    let top = (height - pitch * rows as f64) * 0.5;
+    let rgb = (
+        color.red() as f64,
+        color.green() as f64,
+        color.blue() as f64,
     );
-    for row in 0..GRID {
-        for col in 0..GRID {
-            let (x, y) = (
-                left + col as f64 * cell + pad,
-                top + row as f64 * cell + pad,
+    for col in 0..cols {
+        for row in 0..rows {
+            let index = col * rows + row;
+            let jitter = ((index * 37 + col * 11) % 23) as f64 / 22.0 - 0.5;
+            let pulse = wave(
+                seconds,
+                col as f64 / cols as f64,
+                row as f64 / rows as f64 + jitter * 0.4,
             );
-            let size = cell - 2.0 * pad;
-            cr.set_source_rgba(0.5, 0.5, 0.5, 0.2);
-            cr.rectangle(x, y, size, size);
+            let spread = if wide {
+                (1.0 - pulse) * jitter * pitch * 1.5
+            } else {
+                0.0
+            };
+            let side = (pitch - 1.0) * (0.72 + 0.28 * pulse);
+            let x = left + (col as f64 + 0.5) * pitch - side * 0.5;
+            let y = top + (row as f64 + 0.5) * pitch - side * 0.5 + spread;
+            let (r, g, b) = mix(rgb, (1.0, 1.0, 1.0), 0.23 * pulse);
+            cr.set_source_rgba(r, g, b, 0.30 + 0.70 * pulse);
+            cr.rectangle(x, y, side, side);
             let _ = cr.fill();
-            let wave = (seconds * 3.0 - (row + col) as f64 * 0.9).sin().max(0.0);
-            let rgb = [FREE, REBUILD, REDOWNLOAD][(row + col) % 3];
-            cr.set_source_rgba(rgb.0, rgb.1, rgb.2, 0.15 + 0.85 * wave);
-            cr.rectangle(x, y, size, size);
-            let _ = cr.fill();
+        }
+    }
+}
+
+#[cfg(test)]
+mod loader_tests {
+    use super::wave;
+
+    #[test]
+    fn wave_crosses_the_grid_and_repeats_without_a_jump() {
+        for i in 0..18 {
+            let x = i as f64 / 18.0;
+            let peak = x * 0.75 * 1.8;
+            assert!((wave(peak, x, 0.0) - 1.0).abs() < 1e-9);
+            assert!(wave(peak + 0.9, x, 0.0) < 1e-9);
+            assert!((wave(0.0, x, 0.3) - wave(1.8, x, 0.3)).abs() < 1e-9);
         }
     }
 }

@@ -141,6 +141,7 @@ impl UninstallerPage {
                 return;
             };
             let p = Self(inner);
+            super::selection_bus::report(if p.0.leftovers_tab.is_active() { 4 } else { 5 }, 0, 0);
             p.0.selected.borrow_mut().clear();
             p.render();
         });
@@ -222,6 +223,8 @@ impl UninstallerPage {
                 *self.0.leftovers.borrow_mut() = snapshot.leftovers.clone();
                 *self.0.snapshot.borrow_mut() = Some(snapshot);
                 self.0.selected.borrow_mut().clear();
+                super::selection_bus::report(4, 0, 0);
+                super::selection_bus::report(5, 0, 0);
             }
         }
         if self.0.dirty.get() || self.0.content.first_child().is_none() {
@@ -460,7 +463,9 @@ impl UninstallerPage {
         );
         p.uninstall
             .set_sensitive(!busy && entries.iter().any(|e| p.selected.borrow().contains(&e.0)));
-        if busy || p.snapshot.borrow().is_none() && p.store.error(Kind::Apps).is_none() {
+        if p.store.loading(Kind::Apps)
+            || p.snapshot.borrow().is_none() && p.store.error(Kind::Apps).is_none()
+        {
             p.subtitle.set_text(&tr("Scanning…"));
         } else {
             p.subtitle.set_text(&tr_args(
@@ -472,6 +477,16 @@ impl UninstallerPage {
             ));
         }
     }
+    /// Vacía la selección local cuando se limpia la bandeja compartida.
+    pub(super) fn clear_selection(&self) {
+        self.0.selected.borrow_mut().clear();
+        self.0.dirty.set(true);
+        if self.0.widget.is_mapped() {
+            self.render();
+        }
+        self.update();
+    }
+
     /// Presenta la confirmación de la selección antes de iniciar la operación solicitada.
     fn confirm(&self) {
         if self.0.busy.get() {
@@ -607,7 +622,7 @@ impl UninstallerPage {
 
                 let progress = Arc::new(crate::services::CleanProgress::default());
                 let parent = p.0.widget.root().and_downcast::<gtk4::Window>();
-                let screen = super::clean_progress::CleanProgressWindow::show(
+                let mut screen = super::clean_progress::CleanProgressWindow::show(
                     parent.as_ref(),
                     apps.iter()
                         .map(|a| a.bytes + if include_data { a.data_bytes } else { 0 })
@@ -681,9 +696,13 @@ impl UninstallerPage {
                 let p = p.clone();
                 glib::spawn_future_local(async move {
                     let received = rx.recv().await;
-                    screen.close();
+                    screen.work_finished();
+                    let mut screen = Some(screen);
                     if let Ok((mut report, mut update, mut pending, failed)) = received {
                         if !pending.no_space.is_empty() {
+                            if let Some(active) = screen.take() {
+                                active.close().await;
+                            }
                             review::retry_without_trash(&p.0.widget, &mut pending).await;
                             if !pending.moved.is_empty() {
                                 report.push('\n');
@@ -696,6 +715,9 @@ impl UninstallerPage {
                         }
                         if !review::removed(&p.0.widget, update.clone()).await {
                             p.0.store.apply_removed(&update);
+                        }
+                        if let Some(active) = screen.take() {
+                            active.close().await;
                         }
                         review::report(&p.0.widget, &report);
                         // El informe lateral pasa desapercibido; un fallo se muestra en un
@@ -714,6 +736,9 @@ impl UninstallerPage {
                             );
                             dialog.present();
                         }
+                    }
+                    if let Some(active) = screen {
+                        active.close().await;
                     }
                     p.0.busy.set(false);
                     p.update();

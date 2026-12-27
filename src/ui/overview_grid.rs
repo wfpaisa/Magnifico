@@ -1,20 +1,20 @@
-//! Vista general del disco como una cuadrícula tipo waffle: 100 × 8 celdas
-//! cuadradas planas, un color por categoría, ordenadas por peso con el espacio
+//! Vista general del disco como una cuadrícula de 100 × 11 celdas
+//! cuadradas, un color por categoría, ordenadas por peso con el espacio
 //! libre al final.
 //!
 //! La cuadrícula conserva su propio estado entre renderizados, de modo que la
 //! página puede entregarle una nueva distribución en cualquier momento y esta
 //! anima la diferencia: las celdas que cambian de dueño destellan en blanco y
 //! adoptan el nuevo color en orden aleatorio («píxeles»), y tras una limpieza
-//! las celdas eliminadas vuelan en línea recta hacia el botón de la papelera,
+//! las celdas eliminadas vuelan en arco hacia el botón de la papelera,
 //! primero las más cercanas, dejando un hueco hasta que aterrizan.
 use gtk4::{glib, prelude::*};
 use std::{cell::RefCell, rc::Rc};
 
 pub const COLS: usize = 100;
-pub const ROWS: usize = 8;
+pub const ROWS: usize = 11;
 /// Las páginas de categoría llevan una copia más achatada del mapa.
-pub const STRIP_ROWS: usize = 5;
+pub const STRIP_ROWS: usize = 6;
 /// Id de segmento para el espacio cuyo dueño aún se está midiendo: sus celdas parpadean.
 pub const PENDING: usize = usize::MAX;
 const GAP: f64 = 1.0;
@@ -23,10 +23,10 @@ const CORNER: f64 = 4.0;
 const FLASH: f64 = 0.18;
 /// Ventana en la que las celdas de un cambio eligen su momento aleatorio.
 const SCATTER: f64 = 0.22;
-const STAGGER: f64 = 0.14;
-const FLIGHT: f64 = 0.30;
+const STAGGER: f64 = 0.38;
+const FLIGHT: f64 = 0.82;
 /// Eliminaciones permanentes: cada celda se encoge durante este tiempo, en un momento aleatorio.
-const DISSOLVE: f64 = 0.24;
+const DISSOLVE: f64 = 0.68;
 
 /// Pequeño generador xorshift: a las celdas solo les hace falta parecer dispersas.
 struct Rng(u64);
@@ -119,6 +119,14 @@ struct Cell {
 }
 
 impl Cell {
+    /// Asienta la selección cuando el borrado se adelanta al siguiente fotograma.
+    fn finish_change(&mut self) {
+        if let Phase::Change { to, .. } = self.phase {
+            self.owner = Some(to);
+            self.phase = Phase::Settled;
+        }
+    }
+
     /// Cambia el destino sin reiniciar el vuelo cuando llega otra lectura.
     fn redirect_sweep(&mut self, to: Option<usize>) -> bool {
         let Phase::Sweep { destination, .. } = &mut self.phase else {
@@ -145,6 +153,7 @@ struct State {
     /// Token de color y tooltip por id de categoría.
     info: Vec<Option<(&'static str, String, f64)>>,
     rows: usize,
+    checking: Option<f64>,
     highlighted: Option<usize>,
     /// Las cuadrículas ocultas nunca hacen tick, así que aplican cada cambio de golpe.
     instant_when_hidden: bool,
@@ -250,6 +259,8 @@ pub struct Sweep<'a> {
     pub flights: &'a super::flight_layer::FlightLayer,
     /// El botón de la papelera; `None` disuelve las celdas donde están.
     pub target: Option<&'a gtk4::Widget>,
+    /// Categoría reducida aunque la diferencia no llegue a ocupar una celda.
+    pub reduced: Option<usize>,
 }
 
 impl Grid {
@@ -279,6 +290,7 @@ impl Grid {
             ],
             info: Vec::new(),
             rows,
+            checking: None,
             highlighted: None,
             instant_when_hidden: false,
             tick: None,
@@ -392,6 +404,13 @@ impl Grid {
             state.info[s.id] = Some((s.color, s.label.clone(), s.alpha));
         }
         state.highlighted = None;
+        // Si el usuario confirmó antes de terminar el destello de selección,
+        // partir del reparto solicitado. Los vuelos en curso mantienen su reloj.
+        if sweep.is_some() {
+            for cell in &mut state.cells {
+                cell.finish_change();
+            }
+        }
         let first = state.cells.iter().all(|c| c.owner.is_none());
 
         // Celdas que salen de las categorías reducidas, primero las más cercanas a la papelera.
@@ -431,6 +450,21 @@ impl Grid {
                     .collect();
                 mine.sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal));
                 flying.extend(mine.into_iter().take(old[id] - new[id]));
+            }
+            // Las franjas pueden seguir al 100 % aunque queden menos bytes.
+            // Un pequeño grupo visualiza la retirada sin alterar el reparto final.
+            if flying.is_empty() {
+                if let Some(id) = sweep.reduced {
+                    flying.extend(
+                        state
+                            .cells
+                            .iter()
+                            .enumerate()
+                            .filter(|(_, c)| c.owner == Some(id) && c.phase == Phase::Settled)
+                            .take(6)
+                            .map(|(i, _)| (i, 0.0)),
+                    );
+                }
             }
             flying.sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal));
         }
@@ -506,11 +540,12 @@ impl Grid {
                 }
             }
         }
-        let busy = animated
-            && state
-                .cells
-                .iter()
-                .any(|c| c.phase != Phase::Settled || c.owner.is_none());
+        let busy = state.checking.is_some()
+            || animated
+                && state
+                    .cells
+                    .iter()
+                    .any(|c| c.phase != Phase::Settled || c.owner.is_none());
         drop(state);
         self.area.queue_draw();
         if busy {
@@ -520,8 +555,15 @@ impl Grid {
         }
     }
 
-    /// Activa las actualizaciones por fotograma para ejecutar las transiciones de la
-    /// cuadrícula.
+    /// Activa la onda sin cambiar los propietarios de las celdas.
+    pub fn set_checking(&self, active: bool) {
+        self.state.borrow_mut().checking = active.then(now);
+        if active {
+            self.start_tick();
+        }
+        self.area.queue_draw();
+    }
+
     fn start_tick(&self) {
         if self.state.borrow().tick.is_some() {
             return;
@@ -534,6 +576,7 @@ impl Grid {
             let mut pending = false;
             {
                 let mut state = state.borrow_mut();
+                moving |= state.checking.is_some();
                 for c in &mut state.cells {
                     match c.phase {
                         Phase::Change { at, to } if t >= at => {
@@ -646,8 +689,14 @@ fn hash(a: usize, b: u64) -> f64 {
     (x % 1000) as f64 / 1000.0
 }
 
-/// Dibuja las celdas con sus colores y transiciones para representar el reparto de espacio por
-/// categoría.
+/// Un frente diagonal con una estela más larga que el borde de ataque.
+fn wave(elapsed: f64, column: usize, row: usize, rows: usize) -> f64 {
+    let x = column as f64 / COLS as f64 + 0.065 * row as f64 / rows as f64;
+    let distance = (elapsed / 0.9).fract() * 1.4 - 0.08 - x;
+    let width = if distance < 0.0 { 0.065 } else { 0.24 };
+    (1.0 - distance.abs() / width).max(0.0).powi(2)
+}
+
 fn draw(
     area: &gtk4::DrawingArea,
     cr: &gtk4::cairo::Context,
@@ -707,7 +756,7 @@ fn draw(
                 if t >= launch {
                     // Se encoge y se desvanece donde está.
                     let s = ((t - launch) / (land - launch)).clamp(0.0, 1.0);
-                    let k = (1.0 - s).powi(2);
+                    let k = 1.0 - s * s * (3.0 - 2.0 * s);
                     let (color, alpha) = match cell
                         .owner
                         .and_then(|o| colors.get(o))
@@ -750,6 +799,17 @@ fn draw(
         if shown.is_some_and(|o| state.highlighted.is_some_and(|h| h != o)) {
             alpha = 0.28;
         }
+        // Luz vertical estable sin crear patrones Cairo en cada fotograma.
+        if shown.is_some() {
+            white = white.max(0.12 * (1.0 - (i % rows) as f64 / rows as f64));
+        }
+        let mut inset = 0.0;
+        if let Some(start) = state.checking {
+            let light = wave(t - start, i / rows, i % rows, rows);
+            white = white.max(light * 0.85);
+            alpha += (1.0 - alpha) * light;
+            inset = size * 0.14 * light;
+        }
         let mix = |c: f32| f64::from(c) * (1.0 - white) + white;
         cr.set_source_rgba(
             mix(color.red()),
@@ -757,20 +817,47 @@ fn draw(
             mix(color.blue()),
             alpha,
         );
-        cr.rectangle(x, y, size, size);
+        cr.rectangle(x + inset, y + inset, size - 2.0 * inset, size - 2.0 * inset);
         let _ = cr.fill();
     }
 }
 
 /// Limita la espera entre salidas y la duración total de la secuencia.
 fn launch_offset(rank: usize, count: usize) -> f64 {
-    rank as f64 * (STAGGER / count.max(1) as f64).min(0.012)
+    rank as f64 * (STAGGER / count.max(1) as f64).min(0.045)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     const CELLS: usize = COLS * ROWS;
+
+    #[test]
+    fn wave_crosses_both_maps_and_loops_without_a_flash() {
+        for rows in [ROWS, STRIP_ROWS] {
+            for column in 0..COLS {
+                for row in 0..rows {
+                    assert_eq!(wave(0.0, column, row, rows), 0.0);
+                    assert_eq!(wave(0.899, column, row, rows), 0.0);
+                    assert!(
+                        (0..80).any(|frame| wave(frame as f64 / 100.0, column, row, rows) > 0.8)
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn immediate_removal_uses_pending_selection() {
+        let mut cell = Cell {
+            owner: Some(10),
+            phase: Phase::Change { at: 1.0, to: 3 },
+            flashed_at: 0.0,
+        };
+        cell.finish_change();
+        assert_eq!(cell.owner, Some(3));
+        assert!(matches!(cell.phase, Phase::Settled));
+    }
 
     #[test]
     fn consecutive_updates_keep_the_original_landing_time() {
@@ -799,10 +886,12 @@ mod tests {
     }
 
     #[test]
-    fn sweep_starts_immediately_and_finishes_within_half_a_second() {
+    fn sweep_starts_immediately_and_remains_visible_without_blocking() {
         for count in 1..=CELLS {
             assert_eq!(launch_offset(0, count), 0.0);
-            assert!(launch_offset(count - 1, count) + FLIGHT.max(DISSOLVE) < 0.5);
+            for duration in [FLIGHT, DISSOLVE] {
+                assert!((0.65..=1.21).contains(&(launch_offset(count - 1, count) + duration)));
+            }
         }
     }
 

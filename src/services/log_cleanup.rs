@@ -49,6 +49,9 @@ pub(crate) fn system_journal_size(cancel: &std::sync::atomic::AtomicBool) -> u64
 /// Solicita autorización mediante PolicyKit y delega en journalctl la retirada de archivos
 /// archivados según su antigüedad; conserva el diario activo.
 pub fn vacuum_system_journal(retention_days: u32) -> Result<String, String> {
+    if crate::services::simulation::active() {
+        return super::simulation::command();
+    }
     let (pkexec, journalctl) = journal_tools().ok_or_else(|| {
         "System journal cleanup requires pkexec and journalctl on the host".to_string()
     })?;

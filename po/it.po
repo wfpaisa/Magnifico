@@ -3459,3 +3459,42 @@ msgstr "Disinstallazione non riuscita"
 
 msgid "Some files will bypass the Trash and cannot be restored."
 msgstr "Alcuni file verranno eliminati senza passare dal cestino e non potranno essere ripristinati."
+
+msgid "You can reclaim"
+msgstr "Puoi liberare"
+
+msgid "Clean {size}"
+msgstr "Pulisci {size}"
+
+msgid "{count} item"
+msgstr "{count} elemento"
+
+msgid "Select extra copies"
+msgstr "Seleziona copie in eccesso"
+
+msgid "Group {number}"
+msgstr "Gruppo {number}"
+
+msgid "Keep"
+msgstr "Conserva"
+
+msgid "Prefer folder"
+msgstr "Preferisci cartella"
+
+msgid "Deselect all"
+msgstr "Deseleziona tutto"
+
+msgid "Review selection"
+msgstr "Controlla selezione"
+
+msgid "Review cleanup"
+msgstr "Controlla pulizia"
+
+msgid "{count} sections selected"
+msgstr "{count} sezioni selezionate"
+
+msgid "Select recommended"
+msgstr "Seleziona consigliati"
+
+msgid "The copy to keep changed. Scan again."
+msgstr "La copia da conservare è cambiata. Ripeti la scansione."

@@ -103,6 +103,9 @@ pub fn common_folder<'a>(paths: impl IntoIterator<Item = &'a Path>) -> Option<Pa
 /// Solicita por D-Bus mostrar el objetivo seleccionado y, si ningún gestor responde, abre su
 /// carpeta contenedora para permitir localizarlo.
 pub fn show_in_files(path: &Path) {
+    if crate::services::simulation::active() {
+        return;
+    }
     let uri = gio::File::for_path(path).uri().to_string();
     let parent = path.parent().map(Path::to_path_buf);
     gio::bus_get(
@@ -136,6 +139,9 @@ pub fn show_in_files(path: &Path) {
 
 /// Abre la carpeta con la aplicación predeterminada para explorar su contenido.
 fn open_folder(folder: Option<&Path>) {
+    if crate::services::simulation::active() {
+        return;
+    }
     let Some(folder) = folder else { return };
     let uri = gio::File::for_path(folder).uri();
     if let Err(error) = gio::AppInfo::launch_default_for_uri(&uri, None::<&gio::AppLaunchContext>) {
@@ -145,6 +151,9 @@ fn open_folder(folder: Option<&Path>) {
 
 /// Abre el archivo con su aplicación asociada para que el usuario pueda revisarlo.
 fn open_with_default_app(path: &Path) {
+    if crate::services::simulation::active() {
+        return;
+    }
     let uri = gio::File::for_path(path).uri();
     if let Err(error) = gio::AppInfo::launch_default_for_uri(&uri, None::<&gio::AppLaunchContext>) {
         tracing::warn!("Cannot open {}: {error}", path.display());

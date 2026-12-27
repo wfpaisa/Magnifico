@@ -3469,3 +3469,42 @@ msgstr "Échec de la désinstallation"
 
 msgid "Some files will bypass the Trash and cannot be restored."
 msgstr "Certains fichiers seront supprimés sans passer par la corbeille et ne pourront pas être restaurés."
+
+msgid "You can reclaim"
+msgstr "Vous pouvez libérer"
+
+msgid "Clean {size}"
+msgstr "Nettoyer {size}"
+
+msgid "{count} item"
+msgstr "{count} élément"
+
+msgid "Select extra copies"
+msgstr "Sélectionner les copies en trop"
+
+msgid "Group {number}"
+msgstr "Groupe {number}"
+
+msgid "Keep"
+msgstr "Conserver"
+
+msgid "Prefer folder"
+msgstr "Préférer ce dossier"
+
+msgid "Deselect all"
+msgstr "Tout désélectionner"
+
+msgid "Review selection"
+msgstr "Vérifier la sélection"
+
+msgid "Review cleanup"
+msgstr "Vérifier le nettoyage"
+
+msgid "{count} sections selected"
+msgstr "{count} sections sélectionnées"
+
+msgid "Select recommended"
+msgstr "Sélectionner les éléments conseillés"
+
+msgid "The copy to keep changed. Scan again."
+msgstr "La copie à conserver a changé. Relancez l’analyse."

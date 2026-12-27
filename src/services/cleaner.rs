@@ -84,6 +84,8 @@ impl Default for CleanOptions {
 /// Contadores vivos que la interfaz puede consultar mientras se ejecuta una limpieza.
 #[derive(Debug, Default)]
 pub struct CleanProgress {
+    pub(crate) simulated: AtomicBool,
+    pub(crate) simulated_percent: AtomicUsize,
     pub cancelled: Arc<AtomicBool>,
     /// Bytes retirados correctamente hasta el momento.
     pub bytes_done: AtomicU64,
@@ -356,6 +358,38 @@ impl Cleaner {
                 "{} files are too many for the trash (limit {}); deleting them permanently",
                 entries, TRASH_MAX_FILES
             );
+        }
+        if super::simulation::active() {
+            if let Err(reason) = super::simulation::prepare(self.progress.as_deref()) {
+                result.cancelled = self.is_cancelled();
+                if !result.cancelled {
+                    result.add_failed(PathBuf::from("Simulación"), reason);
+                }
+                return result;
+            }
+            for file in scan_result.files.iter().chain(&scan_result.directories) {
+                if self.is_cancelled() {
+                    result.cancelled = true;
+                    break;
+                }
+                if !file.is_directory {
+                    match self.method_for(&file.path, &context) {
+                        RemovalMethod::Trash => {
+                            super::trash_store::simulate_move(&file.path, file.size);
+                            result.files_trashed += 1;
+                            result.trashed_files.push(crate::models::TrashedFile {
+                                path: file.path.clone(),
+                                size: file.size,
+                                id: None,
+                            });
+                        }
+                        RemovalMethod::Secure => result.files_overwritten += 1,
+                        _ => {}
+                    }
+                }
+                self.mark_removed(file, &mut result);
+            }
+            return result;
         }
         let handled = self.clean_whole_dirs(scan_result, &context, &browser_table, &mut result);
 

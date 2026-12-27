@@ -648,7 +648,9 @@ pub fn uninstall_with_progress(
         return Err(crate::i18n::tr("Cleaning cancelled."));
     }
     let managed = app.command().is_some();
-    if let Some(args) = app.command() {
+    if super::simulation::active() {
+        super::simulation::prepare(progress)?;
+    } else if let Some(args) = app.command() {
         let out = Command::new(&args[0])
             .args(&args[1..])
             .stdin(Stdio::null())

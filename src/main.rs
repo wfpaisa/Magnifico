@@ -54,7 +54,9 @@ fn main() -> glib::ExitCode {
     tracing::info!("Starting {} v{}", APP_NAME, VERSION);
 
     services::scan_cache::init();
-    fonts::register();
+    if !services::simulation::active() {
+        fonts::register();
+    }
 
     if let Err(e) = libadwaita::init() {
         tracing::error!("Failed to initialize libadwaita: {}", e);
@@ -88,7 +90,7 @@ fn main() -> glib::ExitCode {
     args.retain(|argument| argument != "--background");
 
     let app = MagnificoApplication::new();
-    app.set_start_hidden(start_hidden);
+    app.set_start_hidden(start_hidden && !services::simulation::active());
     let code = app.run_with_args(&args);
     if let Some(storage) = app.storage() {
         if let Err(e) = storage.flush_settings() {
